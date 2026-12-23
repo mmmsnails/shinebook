@@ -142,6 +142,7 @@ const head = (title, right = '', below = '') => `<header class="top"><div class=
 function attention() {
   const now = L.today(), t = new Date(), mins = t.getHours() * 60 + t.getMinutes(), out = [];
   for (const v of L.visitsOn(list('jobs'), D.visits, now)) if (v.job.time && !v.rec.status && !L.entries(v.rec).length) { const [h, m] = v.job.time.split(':'); const late = mins - (+h * 60 + +m); if (late > (L.num(v.job.late) || 15)) out.push(['visit', v.id, v.job.name, `Not started, due at ${clock(v.job.time)}`]); }
+  for (const [id, r] of Object.entries(D.visits)) if (r.date >= L.add(now, -7) && D.jobs[r.jobId]) for (const e of L.entries(r)) if (!e.stop && Date.now() - new Date(e.start) > 12 * 36e5) out.push(['visit', id, D.jobs[r.jobId].name, `${e.who || 'A'}${e.who ? '’s' : ''} timer has run for ${hrs((Date.now() - new Date(e.start)) / 36e5)}. Was it left on?`]);
   for (const b of list('bids')) if (['sent', 'draft', undefined].includes(b.status) && b.followUp && b.followUp <= now) out.push(['bid', b.id, b.name || 'Untitled bid', b.status === 'sent' ? `Follow up on this bid, sent ${b.sent ? nice(b.sent) : 'earlier'}` : 'Follow up on this bid before you send it']);
   for (const i of list('invoices')) if (!i.paid && i.due < now) out.push(['invoice', i.id, i.name, `Invoice ${i.number} is ${L.gap(i.due, now)} days late, ${money(invTotal(i).total)}`]);
   return out;
@@ -159,7 +160,14 @@ function schedule(note) {
     `<div class="row between nowrap" style="margin-top:12px"><small>${esc(nice(S.day, { month: 'long', day: 'numeric', year: 'numeric' }))}</small><div class="row nowrap" style="gap:0">${btn('week', '‹', 'txt', 'data-v="-7" aria-label="Previous week"')}${S.day !== now ? btn('day', 'Today', 'txt', `data-v="${now}"`) : ''}${btn('week', '›', 'txt', 'data-v="7" aria-label="Next week"')}</div></div><div class="week">${days}</div>`) +
   `<div class="wrap">${note}${!J.length ? `<div class="empty">${BUCKET}<h2>Bring your jobs with you</h2><p>Import them from a PDF or spreadsheet${window.SHINE ? '' : ', or from screenshots of your old app’s job screens'}. You review everything before it is saved.</p><div class="row">${btn('import', 'Import jobs', 'go')}${btn('new-job', 'Add one by hand')}</div></div>`
     : `<div class="chips">${[['day', 'Day'], ['week', 'Week']].map(([k, n]) => btn('view', n, '', `data-v="${k}" aria-pressed="${S.view === k}"`)).join('')}${P.length ? '<span class="gapbar"></span>' + P.map(p => btn('who', `<i class="dot" style="background:${tint(p)}"></i>${esc(p.name)}`, '', `data-v="${esc(p.id)}" aria-pressed="${S.who === p.id}"`)).join('') : ''}</div>
-    ${need.length ? `<section class="need"><h3>Needs attention</h3><ul>${need.slice(0, 6).map(([k, id, t, d]) => `<li><button type="button" data-a="${k}" data-id="${esc(id)}"><strong>${esc(t)}</strong><span>${esc(d)}</span></button></li>`).join('')}</ul>${need.length > 6 ? `<small>And ${need.length - 6} more</small>` : ''}</section>` : ''}${list1}`}</div>`;
+    ${need.length ? `<section class="need"><h3>Needs attention</h3><ul>${need.slice(0, 6).map(([k, id, t, d]) => `<li><button type="button" data-a="${k}" data-id="${esc(id)}"><strong>${esc(t)}</strong><span>${esc(d)}</span></button></li>`).join('')}</ul>${need.length > 6 ? `<small>And ${need.length - 6} more</small>` : ''}</section>` : ''}${list1}${S.day === now ? crewNow() : ''}`}</div>`;
+}
+// Who is on a timer right now, and what crew wrote today or yesterday.
+function crewNow() {
+  const R = Object.entries(D.visits).filter(([, r]) => r.date >= L.add(L.today(), -2) && D.jobs[r.jobId]), row = (id, t, s) => `<li><button type="button" class="item" data-a="visit" data-id="${esc(id)}"><span class="grow"><strong>${esc(t)}</strong><small>${esc(s)}</small></span></button></li>`;
+  const on = R.flatMap(([id, r]) => L.entries(r).filter(e => !e.stop).map(e => row(id, `${e.who || 'Someone'}, ${D.jobs[r.jobId].name}`, `Since ${clock(hm(e.start))}, ${hrs((Date.now() - new Date(e.start)) / 36e5)} so far`)));
+  const said = R.filter(([, r]) => r.date >= L.add(L.today(), -1)).flatMap(([id, r]) => L.notes({ crewNotes: r.crewNotes }).map(n => row(id, D.jobs[r.jobId].name, n)));
+  return (on.length ? `<section><h3>Working now</h3><ul class="list">${on.join('')}</ul></section>` : '') + (said.length ? `<section><h3>Notes from your crew</h3><ul class="list">${said.join('')}</ul></section>` : '');
 }
 function nextUp(J) { for (let i = 1; i < 60; i++) { const d = L.add(S.day, i), v = L.visitsOn(J, D.visits, d); if (v.length) return `Next visit is ${nice(d)}, ${v[0].job.name}.`; } return ''; }
 function visitRow(v) {
@@ -211,8 +219,13 @@ async function putFile(f) {
   const b = btoa(bin), parts = []; for (let i = 0; i < b.length; i += PART) { const id = newId(); await queue('photos', id, () => ref('photos', id).set({ data: b.slice(i, i + PART), created: new Date().toISOString() })); parts.push(id); }
   return { id: newId(), name: f.name, size: a.length, added: L.today(), parts };
 }
+// A photo or drawing is kept sharp enough to read when zoomed.
+async function putImage(f) { const d = await shrink(f, 2400, 1200000), b = d.split(',')[1], parts = []; for (let i = 0; i < b.length; i += PART) { const id = newId(); await queue('photos', id, () => ref('photos', id).set({ data: b.slice(i, i + PART), created: new Date().toISOString() })); parts.push(id); } return { id: newId(), name: f.name.replace(/\.\w+$/, '') + '.jpg', kind: 'img', size: Math.round(b.length * .75), added: L.today(), parts }; }
+async function filePages(f, alive, info = {}) { const b = await getFile(f); if (f.kind !== 'img') return renderPages(b, alive, info); return new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok([r.result]); r.onerror = no; r.readAsDataURL(b); }); }
+// Files on a job, with who can see each one.
+const filesBox = (j, add, label) => `${j.files?.length ? `<ul class="list">${j.files.map(f => `<li><strong style="overflow-wrap:anywhere">${esc(f.name)}</strong>${window.SHINE ? ` <span class="tag ${f.crew ? 'ok' : ''}">${f.crew ? 'Crew can see' : 'Only you'}</span>` : ''}<div class="row">${btn('tf-view', 'View', '', `data-v="${esc(f.id)}"`)}${btn('tf-get', 'Download', '', `data-v="${esc(f.id)}"`)}${window.SHINE ? btn('tf-crew', f.crew ? 'Hide from crew' : 'Show to crew', '', `data-v="${esc(f.id)}"`) : ''}${btn('tf-del', 'Remove', 'bad', `data-v="${esc(f.id)}"`)}</div></li>`).join('')}</ul>` : ''}<div>${btn(add, label)}</div>`;
 const rawPart = async id => (await ref('photos', id).get()).data()?.data || '';
-async function getFile(f) { const p = await Promise.all(f.parts.map(rawPart)); if (p.some(x => !x)) throw { say: 'Part of that PDF is missing. Connect to the internet and try again.' }; const b = atob(p.join('')), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return new Blob([a], { type: 'application/pdf' }); }
+async function getFile(f) { const p = await Promise.all(f.parts.map(rawPart)); if (p.some(x => !x)) throw { say: 'Part of that PDF is missing. Connect to the internet and try again.' }; const b = atob(p.join('')), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return new Blob([a], { type: f.kind === 'img' ? 'image/jpeg' : 'application/pdf' }); }
 
 const openBid = b => open('bid', fullBid(JSON.parse(JSON.stringify(b))));
 function bids(note) {
@@ -336,7 +349,7 @@ const SHEETS = {
       ${j.notes || j.own ? `<section><h3>Notes</h3>${facts([['For the crew', j.notes], ['Private', j.own]])}</section>` : ''}
       ${sites.length ? `<section><h3>Other buildings for this customer</h3><ul class="list">${sites.map(x => rb('job', x.id, x.name, x.address || repeat(x), '')).join('')}</ul></section>` : ''}
       <div class="row">${j.customer || j.name ? btn('j-site', 'Add another building') : ''}${btn('j-dup', 'Duplicate')}${btn('j-del', 'Delete job', 'bad')}</div>`,
-      tasks: () => n ? areas.map(a => `<section class="scope"><div class="row between"><h3>${esc(a.name || 'General')}</h3><small>${esc([a.sqft ? a.sqft.toLocaleString() + ' sq ft' : '', a.floor].filter(Boolean).join(', '))}</small></div><ul class="plain">${a.tasks.map(t => `<li>${esc(t.t)}${t.f && t.f !== 'visit' ? ` <span class="tag">${CATALOG.WHEN[t.f]}</span>` : ''}</li>`).join('')}</ul></section>`).join('') + `<div>${btn('j-edit', 'Change tasks', '', 'data-v="tasks"')}</div>` : `<p class="mute">No tasks yet. Load them from the building type or a bid, or type your own.</p><div>${btn('j-edit', 'Add tasks', 'go', 'data-v="tasks"')}</div>`,
+      tasks: () => (n ? areas.map(a => `<section class="scope"><div class="row between"><h3>${esc(a.name || 'General')}</h3><small>${esc([a.sqft ? a.sqft.toLocaleString() + ' sq ft' : '', a.floor].filter(Boolean).join(', '))}</small></div><ul class="plain">${a.tasks.map(t => `<li>${esc(t.t)}${t.f && t.f !== 'visit' ? ` <span class="tag">${CATALOG.WHEN[t.f]}</span>` : ''}</li>`).join('')}</ul></section>`).join('') + `<div>${btn('j-edit', 'Change tasks', '', 'data-v="tasks"')}</div>` : `<p class="mute">No tasks yet. Load them from the building type or a bid, or type your own.</p><div>${btn('j-edit', 'Add tasks', 'go', 'data-v="tasks"')}</div>`) + `<section class="time"><h3>Floor plans and files</h3><small>PDFs, drawings or photos. New ones are shown to crew who can open this job, so leave out anything with prices.</small>${filesBox(j, 'pl-add', 'Add a floor plan or file')}</section>`,
       visits: () => `<section><h3>Coming up</h3>${next.length ? `<ul class="list">${next.map(v => vb(v.id, nice(v.date), esc(when(j)))).join('')}</ul>` : '<p class="mute">No visits in the next four months.</p>'}</section>
       <section><h3>Past visits</h3>${past.length ? `<ul class="list">${past.slice(0, 25).map(([id, v]) => vb(id, full(v.movedTo || v.date), v.status === 'done' ? (worked(v) ? hrs(worked(v)) : 'Done') : 'Skipped')).join('')}</ul>` : '<p class="mute">Finished visits will show here.</p>'}</section>`,
       records: () => `<section><h3>Invoices</h3>${inv.length ? `<p>${money(inv.filter(i => !i.paid).reduce((t, i) => t + invTotal(i).total, 0))} unpaid</p><ul class="list">${inv.sort((a, z) => z.number - a.number).slice(0, 12).map(i => rb('invoice', i.id, `No. ${i.number}`, full(i.date), money(invTotal(i).total) + (i.paid ? ' <span class="tag ok">Paid</span>' : ''))).join('')}</ul>` : '<p class="mute">No invoices yet.</p>'}</section>
@@ -355,10 +368,10 @@ const SHEETS = {
       ${(() => { const up = t.now.length ? t.now : [], all = [...new Set(up.flatMap(tasksOf))], rare = x => up.filter(v => tasksOf(v).includes(x)); return all.length ? `<details${d.tasks ? ' open' : ''}><summary>Tasks this week: ${all.length}</summary><ul class="plain">${all.map(x => `<li>${esc(x)}${rare(x).length < up.length ? ` <span class="tag">${rare(x).map(v => esc(nice(v.date, { weekday: 'short' }))).join(', ')} only</span>` : ''}</li>`).join('')}</ul></details>` : `<p class="mute">${t.now.length ? 'This job has no task list yet. Add one with Open job, then Tasks.' : ''}</p>`; })()}</section>
     <section class="time"><h3>Done last week</h3>${t.last.length ? t.last.map(v => { const f = doneFacts(v); return `<div class="past"><div class="row between nowrap"><strong>${esc(nice(v.date))}</strong><span class="tag ${f.state === 'Done' ? 'ok' : 'red'}">${f.state}</span></div>${f.who ? `<small>${esc(f.who)}</small>` : ''}${f.ticked.length ? `<ul class="plain yes">${f.ticked.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}${f.missed.length ? `<p><strong>Not ticked:</strong> ${esc(f.missed.join('; '))}</p>` : ''}${f.untracked ? '<small>Marked done without ticking tasks.</small>' : ''}${f.note ? `<p>${esc(f.note)}</p>` : ''}${pics(v.rec.photos)}</div>`; }).join('') : '<p class="mute">No visits last week.</p>'}
       ${t.did.length ? `<ul class="plain yes">${t.did.map(x => `<li>${esc(x.t)}</li>`).join('')}</ul>` : ''}${t.checks.map(i => `<p>Inspected ${esc(nice(i.date))}: ${score(i)}</p>`).join('')}</section>
-    <section class="time"><h3>Attached PDFs</h3>${j.files?.length ? `<ul class="list">${j.files.map(f => `<li><strong style="overflow-wrap:anywhere">${esc(f.name)}</strong><div class="row">${btn('tf-view', 'View', '', `data-v="${esc(f.id)}"`)}${btn('tf-get', 'Download', '', `data-v="${esc(f.id)}"`)}${window.SHINE && Object.keys(C.invites).length ? btn('tf-crew', f.crew ? 'Hide from crew' : 'Show to crew', '', `data-v="${esc(f.id)}"`) : ''}${btn('tf-del', 'Remove', 'bad', `data-v="${esc(f.id)}"`)}</div></li>`).join('')}</ul>` : ''}<div>${btn('tf-add', 'Attach a PDF')}</div></section>
+    <section class="time"><h3>Attached files</h3>${filesBox(j, 'tf-add', 'Attach a PDF')}</section>
     <div class="row">${btn('job', 'Open job', '', `data-id="${esc(j.id)}"`)}</div>`, btn('tk-pdf', 'Download', 'go')];
   },
-  file: d => [d.name, d.err ? `<p class="warn">${esc(d.err)}</p>` : d.pages ? d.pages.map((p, i) => `<img class="sheetpage" src="${esc(p)}" alt="Page ${i + 1}">`).join('') + (d.more ? `<p class="mute">Showing the first ${d.pages.length} pages. Download it to see the rest.</p>` : '') : '<p>Opening the PDF…</p><progress></progress>', btn('ticket', 'Back', '', `data-id="${esc(d.job)}"`)],
+  file: d => [d.name, d.err ? `<p class="warn">${esc(d.err)}</p>` : d.pages ? d.pages.map((p, i) => `<img class="sheetpage" src="${esc(p)}" alt="Page ${i + 1}">`).join('') + (d.more ? `<p class="mute">Showing the first ${d.pages.length} pages. Download it to see the rest.</p>` : '') : '<p>Opening the PDF…</p><progress></progress>', btn(d.back || 'ticket', 'Back', '', `data-id="${esc(d.job)}"${d.back === 'job' ? ' data-tab="tasks"' : ''}`)],
   'job-edit'(d) {
     const at = S.sheet.tab || 'info', open = S.sheet.area, a = d.areas[open], n = d.areas.reduce((t, x) => t + x.tasks.length, 0);
     const body = {
@@ -414,15 +427,18 @@ const SHEETS = {
 // Prices and private notes sit inside job and visit records, so crew phones never read those.
 // This keeps a separate crew copy up to date, in books/…/sites, for the jobs each person is assigned to.
 const NET = window.SHINE?.net, KEEP = 35;
-const C = { invites: {}, staff: {}, sites: {}, crew: {}, work: {}, live: {}, stop: {}, deep: false, err: '' };
+const C = { invites: {}, staff: {}, sites: {}, crew: {}, work: {}, live: {}, stop: {}, pins: {}, opens: {}, deep: false, err: '', pinErr: false };
+const pinned = j => !C.pinErr && L.goodPin(j.pin);
 const crewOpt = () => ({ alarm: 'yes', contact: 'yes', ...D.settings.crewapp });
 const jobsFor = p => list('jobs').filter(j => j.status === 'active' && (p.see === 'all' || L.assigned(j, p.name)));
-const redrawLogin = () => { if (['login', 'logins'].includes(S.sheet?.kind)) drawSheet(); };
+const redrawLogin = () => { if (['login', 'logins', 'pins'].includes(S.sheet?.kind) && !$('#sheet').querySelector('input:focus')) drawSheet(); };
 function watchCrew() {
-  if (!NET || !NET.book || S.me) return; for (const k in C.stop) C.stop[k](); C.stop = {}; C.err = ''; C.deep = false; C.live = {}; C.work = {};
+  if (!NET || !NET.book || S.me) return; for (const k in C.stop) C.stop[k](); C.stop = {}; C.err = ''; C.pinErr = false; C.deep = false; C.live = {}; C.work = {};
   const fail = e => { C.err = e?.code === 'permission-denied' ? 'rules' : 'net'; redrawLogin(); };
-  const top = k => { C.stop[k] = NET.watch([k], (m, cached) => { C[k] = m; C.live[k] = !cached; if (k === 'invites' && !C.deep && Object.keys(m).length) { C.deep = true; top('sites'); top('crew'); } if (k === 'sites') watchWork(); redrawLogin(); syncSoon(); }, fail); };
-  top('invites'); top('staff');
+  const top = (k, no = fail) => { C.stop[k] = NET.watch([k], (m, cached) => { C[k] = m; C.live[k] = !cached; if (k === 'invites' && !C.deep && Object.keys(m).length) { C.deep = true; top('sites'); top('crew'); } if (k === 'sites') watchWork(); redrawLogin(); syncSoon(); }, no); };
+  // Older security rules don't know about PINs. Logins without PINs keep working until the new rules are published.
+  const noPin = () => { C.pinErr = true; redrawLogin(); syncSoon(); };
+  top('invites'); top('staff'); top('pins', noPin); top('opens', noPin);
 }
 function watchWork() {
   for (const id in C.work) if (!C.sites[id]) { C.stop['w:' + id]?.(); delete C.stop['w:' + id]; delete C.work[id]; }
@@ -430,23 +446,26 @@ function watchWork() {
 }
 let syncT, syncing = false;
 const syncSoon = () => { if (!C.deep) return; clearTimeout(syncT); syncT = setTimeout(syncCrew, 800); };
-const offOps = pid => [[['invites', pid], null], [['crew', pid], null], ...(C.invites[pid]?.code ? [[['/crewcodes', C.invites[pid].code], null]] : []), ...Object.entries(C.staff).filter(([, s]) => s.person === pid).map(([u]) => [['staff', u], null])];
+const offOps = pid => [...Object.keys(C.opens).filter(k => k.startsWith(pid + '_')).map(k => [['opens', k], null]), [['invites', pid], null], [['crew', pid], null], ...(C.invites[pid]?.code ? [[['/crewcodes', C.invites[pid].code], null]] : []), ...Object.entries(C.staff).filter(([, s]) => s.person === pid).map(([u]) => [['staff', u], null])];
 async function syncCrew() {
   clearTimeout(syncT); if (syncing) return syncSoon();
   // Only copy from what the server has confirmed, never from an old copy on this device.
+  if (!C.pinErr && !(C.live.pins && C.live.opens)) return;
   if (!C.deep || C.err || !['invites', 'staff', 'sites', 'crew'].every(k => C.live[k]) || !['jobs', 'visits', 'settings'].every(k => S.live?.[k])) return;
-  const ops = [], P = people(), c = conf(), opt = crewOpt(), want = {}, since = L.add(L.today(), -KEEP), clean = x => JSON.parse(JSON.stringify(x));
+  const ops = [], P = people(), c = conf(), opt = crewOpt(), want = {}, since = L.add(L.today(), -KEEP), clean = x => JSON.parse(JSON.stringify(x)), locks = list('jobs').filter(j => j.status === 'active' && pinned(j)), last = [];
   for (const pid of new Set([...Object.keys(C.invites), ...Object.keys(C.crew)])) {
     const p = P.find(x => x.id === pid); if (!p || !C.invites[pid]) { ops.push(...offOps(pid)); continue; }
-    const J = jobsFor(p); for (const j of J) want[j.id] = j;
-    const o = clean({ name: p.name, biz: c.biz, phone: c.phone, gps: c.gps, radius: L.num(c.radius) || 200, jobs: J.map(j => j.id).sort() }); if (!L.same(o, C.crew[pid])) ops.push([['crew', pid], o]);
+    const mine = jobsFor(p), J = [...new Set([...mine, ...locks])]; for (const j of J) want[j.id] = j;
+    const o = clean({ name: p.name, biz: c.biz, phone: c.phone, gps: c.gps, radius: L.num(c.radius) || 200, jobs: J.map(j => j.id).sort(), list: J.map(j => L.crewLine(j, mine.includes(j), pinned(j))).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)) }); if (!L.same(o, C.crew[pid])) ops.push([['crew', pid], o]);
   }
   for (const id in want) { const o = clean(L.crewJob(want[id], opt)); if (!L.same(o, C.sites[id])) ops.unshift([['sites', id], o]); }
+  // PINs go up before the job is listed to anyone, and come off only after it is taken off the lists.
+  if (!C.pinErr) { for (const j of locks) if (C.pins[j.id]?.pin !== j.pin) ops.unshift([['pins', j.id], { pin: j.pin }]); for (const id in C.pins) if (!locks.some(j => j.id === id)) last.push([['pins', id], null], ...Object.keys(C.opens).filter(k => C.opens[k].job === id).map(k => [['opens', k], null])); }
   for (const id in C.sites) if (!want[id]) { ops.push([['sites', id], null]); for (const [v, r] of Object.entries(D.visits)) if (r.jobId === id && r.date >= since) ops.push([['sites', id, 'work', v], null]); }
   for (const id in want) { const w = C.work[id]; if (!w?.live) continue; const seen = new Set();
     for (const [v, r] of Object.entries(D.visits)) if (r.jobId === id && r.date >= since) { seen.add(v); const o = clean(L.crewVisit(r)); if (!L.same(o, w.m[v])) ops.push([['sites', id, 'work', v], o]); }
     for (const v in w.m) if (!seen.has(v)) ops.push([['sites', id, 'work', v], null]); }
-  syncing = true;
+  ops.push(...last); syncing = true;
   try { if (ops.length) await NET.commit(ops); await foldCrew(); } catch (e) { if (e?.code === 'permission-denied') C.err = 'rules'; } finally { syncing = false; }
 }
 // Finish what crew phones can't: fix the price of a visit they completed, and close extra to-dos they ticked.
@@ -458,15 +477,24 @@ async function foldCrew() {
   }
 }
 const loginState = p => { const n = Object.values(C.staff).filter(s => s.person === p.id).length; return !C.invites[p.id] ? 'Off' : n ? `On, ${n} device${n > 1 ? 's' : ''}` : 'Waiting for them to sign in'; };
-const RULES = '<p class="warn"><strong>One step is left in Firebase.</strong> Crew logins need the updated security rules. Open Firebase, go to Firestore Database, then Rules, replace everything there with the new rules and tap Publish. Then come back and tap Try again.</p>';
+const openedBy = j => Object.entries(C.opens).filter(([, o]) => o.job === j.id && o.pin === j.pin).map(([k]) => L.crewNames[k.slice(0, -(j.id.length + 1))]).filter(Boolean);
+const RULES = '<p class="warn"><strong>One step is left in Firebase.</strong> This needs the updated security rules. Open Firebase, go to Firestore Database, then Rules, replace everything there with the new rules and tap Publish. Then come back and tap Try again.</p>';
 Object.assign(SHEETS, {
   logins() {
     const P = people(), o = crewOpt(), yn = [['yes', 'Yes'], ['no', 'No']];
     return ['Crew logins', `${C.err === 'rules' ? RULES + `<div>${btn('lg-retry', 'Try again', 'go')}</div>` : C.err ? '<p class="warn">Crew logins can’t be reached. Check your connection.</p>' : ''}
     <p>Give each person their own code. On their phone they see only the jobs you assign to them. They can run their timer, tick tasks, add notes and photos, and mark visits done.</p>
+    <ul class="list"><li><button type="button" class="item" data-a="pins"><span class="grow"><strong>Job PINs</strong><small>Lock a job until your crew enter its PIN</small></span><span class="end">${list('jobs').filter(j => j.status === 'active' && j.pin).length || 'None'}</span></button></li></ul>
     ${P.length ? `<ul class="list">${P.map(p => `<li><button type="button" class="item" data-a="login" data-id="${esc(p.id)}"><span class="grow"><strong>${esc(p.name)}</strong><small>${jobsFor(p).length} active ${jobsFor(p).length === 1 ? 'job' : 'jobs'}</small></span><span class="end">${C.invites[p.id] ? `<span class="tag ok">${esc(loginState(p))}</span>` : 'Off'}</span></button></li>`).join('')}</ul>` : '<p class="mute">Add your crew first. Then you can give each person a login.</p>'}
     <div>${btn('crew', P.length ? 'Edit crew names' : 'Add your crew', P.length ? '' : 'go')}</div>
     <section class="time"><h3>What crew can see</h3><div class="two"><label>Alarm codes<select id="co-alarm">${yn.map(([k, n]) => `<option value="${k}"${o.alarm === k ? ' selected' : ''}>${n}</option>`).join('')}</select></label><label>Customer’s name and phone<select id="co-contact">${yn.map(([k, n]) => `<option value="${k}"${o.contact === k ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div><small>They always see the address, schedule, tasks, keys and entry, and Notes for the crew. They never get prices, wages, bids, invoices, inspections, private notes or your own visit notes.</small></section>`];
+  },
+  pins() {
+    const J = list('jobs').filter(j => j.status === 'active').sort((a, b) => a.name.localeCompare(b.name)), n = J.filter(j => j.pin).length;
+    return ['Job PINs', `${C.err === 'rules' || C.pinErr ? RULES + `<div>${btn('lg-retry', 'Try again', 'go')}</div>` : ''}
+    <p>A job with a PIN shows on every crew member’s Jobs tab by name only. It opens once they enter its PIN, even if they aren’t assigned to it. Jobs without a PIN show only to the people assigned.</p>
+    ${J.length ? `<div class="row">${n < J.length ? btn('pin-fill', n ? 'Give the rest a PIN' : 'Give every job a PIN', 'go', C.pinErr || C.err ? 'disabled' : '') : ''}${n ? btn('pin-copy', 'Copy the list') : ''}</div>
+    <ul class="list pins">${J.map(j => { const o = openedBy(j); return `<li><span class="grow"><strong>${esc(j.name)}</strong><small>${j.pin ? (o.length ? `Opened by ${esc(o.join(', '))}` : 'Not opened yet') : 'No PIN'}</small></span><input id="pin-${esc(j.id)}" data-pin="${esc(j.id)}" inputmode="numeric" maxlength="8" value="${esc(j.pin)}" placeholder="None" aria-label="PIN for ${esc(j.name)}" autocomplete="off"${C.pinErr || C.err ? ' disabled' : ''}></li>`; }).join('')}</ul><small>Use 4 to 8 digits. Clear the box to remove a PIN. If you change one, everybody has to enter the new one. After five entries there is a five minute wait.</small>` : '<p class="mute">Add a job first.</p>'}`, btn('logins', 'Crew logins')];
   },
   login(d) {
     const p = people().find(x => x.id === d.id); if (!p) return ['Crew login', '<p>This person is no longer in your crew.</p>'];
@@ -483,23 +511,31 @@ Object.assign(SHEETS, {
 
 // ---------- crew side: a small app of its own, fed only by the crew copy ----------
 const mineIn = v => Object.entries(v.rec.clock?.[S.me.id] || {}).map(([id, e]) => ({ ...e, id })), myRun = v => mineIn(v).find(e => !e.stop);
-const CREWNAV = { schedule: NAV.schedule, hours: ['My hours', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'], more: NAV.more };
+const CREWNAV = { schedule: NAV.schedule, jobs: NAV.jobs, hours: ['My hours', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'], more: NAV.more };
+const crewLines = () => S.me.list || S.me.jobs.map(id => ({ id, name: D.jobs[id]?.name || '', mine: true }));
+const lineOf = id => crewLines().find(x => x.id === id), shut = id => !!lineOf(id)?.lock && !NET.opened(id, lineOf(id).lock);
+// Jobs on this person's schedule. A locked one keeps its place there, but only its name and time are known.
+const mySites = () => crewLines().filter(x => x.mine).map(x => D.jobs[x.id] || (shut(x.id) && x.freq ? { ...x, status: 'active' } : null)).filter(Boolean);
 function startCrew(id) {
   S.me = { id, name: '', jobs: [] }; draw(); const open1 = {}, got = new Set();
   const timer = setTimeout(() => { S.late = true; draw(); }, 10000);
-  const redraw = () => { S.ready = S.me.ok && S.me.jobs.every(j => got.has(j)); draw(); if (['c-visit', 'c-hours'].includes(S.sheet?.kind) && !$('#sheet').querySelector('textarea:focus')) drawSheet(); };
+  const redraw = () => { S.ready = S.me.ok && S.me.jobs.every(j => got.has(j)); if (!['c-pin', 'c-q'].includes(document.activeElement?.id)) draw(); if (['c-visit', 'c-hours'].includes(S.sheet?.kind) && !$('#sheet').querySelector('textarea:focus')) drawSheet(); };
+  S.watchJobs = () => attach();
   const drop = j => { open1[j]?.forEach(f => f()); delete open1[j]; delete D.jobs[j]; for (const v in D.visits) if (D.visits[v].jobId === j) delete D.visits[v]; };
   NET.watch(['crew', id], (m, cached) => {
     if (!cached) { clearTimeout(timer); S.late = false; } else if (S.ready && !navigator.onLine) S.late = true;
     if (!m) return draw(); S.me = { ...S.me, ...m, ok: true };
-    for (const j in open1) if (!m.jobs.includes(j)) { drop(j); got.delete(j); }
-    for (const j of m.jobs) if (!open1[j]) {
-      const lost = () => { NET.check(); drop(j); got.add(j); redraw(); };
+    for (const j in open1) if (!m.jobs.includes(j) || shut(j)) { drop(j); got.delete(j); }
+    attach();
+  }, async () => { if (await NET.check()) { S.error = 'lost'; draw(); } });
+  function attach() {
+    for (const j of S.me.jobs) if (shut(j)) got.add(j); else if (!open1[j]) {
+      got.delete(j); const lost = () => { NET.check(); NET.mark(j, ''); drop(j); got.add(j); redraw(); };
       open1[j] = [NET.watch(['sites', j], s => { if (s) D.jobs[j] = { ...s, id: j }; else delete D.jobs[j]; got.add(j); redraw(); }, lost),
         NET.watch(['sites', j, 'work'], w => { for (const v in D.visits) if (D.visits[v].jobId === j && !w[v]) delete D.visits[v]; for (const v in w) D.visits[v] = { ...w[v], id: v }; redraw(); }, lost, L.add(L.today(), -KEEP))];
     }
     redraw();
-  }, async () => { if (await NET.check()) { S.error = 'lost'; draw(); } });
+  }
   document.addEventListener('visibilitychange', () => { if (!document.hidden) NET.check(); });
 }
 // Both records are written together: the real visit, which this phone can't read, and the crew copy.
@@ -510,19 +546,36 @@ async function crewSave(id, ch, msg) {
 }
 const crewClock = (e, ch) => ({ clock: { [S.me.id]: { [e]: ch } } });
 function crewDraw(m) {
-  if ($('#nav').dataset.t !== 'crew ' + S.tab) { $('#nav').dataset.t = 'crew ' + S.tab; $('#nav').className = 'three-up'; $('#nav').innerHTML = '<b>Shinebook</b>' + Object.entries(CREWNAV).map(([k, [n, p]]) => `<button type="button" data-a="tab" data-v="${k}"${S.tab === k ? ' aria-current="page"' : ''}>${svg(p)}${n}</button>`).join(''); }
+  if ($('#nav').dataset.t !== 'crew ' + S.tab) { $('#nav').dataset.t = 'crew ' + S.tab; $('#nav').className = 'four-up'; $('#nav').innerHTML = '<b>Shinebook</b>' + Object.entries(CREWNAV).map(([k, [n, p]]) => `<button type="button" data-a="tab" data-v="${k}"${S.tab === k ? ' aria-current="page"' : ''}>${svg(p)}${n}</button>`).join(''); }
   if (!S.ready && !S.error) return m.innerHTML = `<p class="load">${S.me.ok || !S.late ? 'Opening your jobs…' : 'Your jobs aren’t ready yet. Ask the office to open Shinebook on their device, and check your connection.'}</p>`;
   const note = S.error ? '<p class="warn">The connection was lost. Close and reopen Shinebook.</p>' : S.late || !navigator.onLine ? '<p class="warn">You’re offline. Your work is kept on this phone and sent when you’re back online.</p>' : '';
-  m.innerHTML = { schedule: crewDay, hours: crewHours, more: crewMore }[S.tab](note);
+  m.innerHTML = { schedule: crewDay, jobs: crewJobs, hours: crewHours, more: crewMore }[S.tab](note);
 }
 function crewDay(note) {
-  const ws = L.weekStart(S.day), now = L.today(), J = list('jobs'), vs = L.visitsOn(J, D.visits, S.day), work = vs.filter(v => v.rec.status !== 'skipped');
+  const ws = L.weekStart(S.day), now = L.today(), J = mySites(), vs = L.visitsOn(J, D.visits, S.day), work = vs.filter(v => v.rec.status !== 'skipped');
   const days = [...Array(7)].map((_, i) => { const d = L.add(ws, i), n = L.visitsOn(J, D.visits, d).filter(v => v.rec.status !== 'skipped').length; return `<button type="button" data-a="day" data-v="${d}" aria-pressed="${d === S.day}" class="${d === now ? 'now' : ''}" aria-label="${esc(nice(d))}, ${n} visits">${L.DAYS[i]}<b>${+d.slice(8)}</b><i>${n || ''}</i></button>`; }).join('');
   const run = Object.keys(D.visits).map(findVisit).filter(v => v.job && myRun(v));
   return head(S.day === now ? 'Today' : esc(nice(S.day, { weekday: 'long' })), '', `<div class="row between nowrap" style="margin-top:12px"><small>${esc(nice(S.day, { month: 'long', day: 'numeric', year: 'numeric' }))}</small><div class="row nowrap" style="gap:0">${btn('week', '‹', 'txt', 'data-v="-7" aria-label="Previous week"')}${S.day !== now ? btn('day', 'Today', 'txt', `data-v="${now}"`) : ''}${btn('week', '›', 'txt', 'data-v="7" aria-label="Next week"')}</div></div><div class="week">${days}</div>`) +
-  `<div class="wrap">${note}${run.length ? `<section class="need"><h3>Your timer is running</h3><ul>${run.map(v => `<li><button type="button" data-a="c-visit" data-id="${esc(v.id)}"><strong>${esc(v.job.name)}</strong><span>Since ${esc(clock(hm(myRun(v).start)))}</span></button></li>`).join('')}</ul></section>` : ''}
-  ${vs.length ? `<p><strong>${work.filter(v => v.rec.status === 'done').length} of ${work.length} done</strong></p><ul class="list">${vs.map(v => { const st = v.rec.status; return `<li><button type="button" class="item" data-a="c-visit" data-id="${esc(v.id)}"><span class="grow"><strong>${esc(v.job.name)}</strong><small>${esc([when(v.job), v.job.address].filter(Boolean).join(' · '))}</small></span><span class="end">${st === 'done' ? '<span class="tag ok">Done</span>' : st === 'skipped' ? 'Cancelled' : myRun(v) ? '<span class="tag sun">Timer running</span>' : ''}</span></button></li>`; }).join('')}</ul>` : `<p class="mute">Nothing for you ${S.day === now ? 'today' : 'on this day'}. ${esc(nextUp(J))}</p>`}</div>`;
+  `<div class="wrap">${note}${run.length ? `<section class="need"><h3>Your timer is running</h3><ul>${run.map(v => `<li><button type="button" data-a="c-visit" data-id="${esc(v.id)}"><strong>${esc(v.job.name)}</strong><span>${hrs((Date.now() - new Date(myRun(v).start)) / 36e5)} so far, since ${esc(clock(hm(myRun(v).start)))}</span></button></li>`).join('')}</ul></section>` : ''}
+  ${vs.length ? `<p><strong>${work.filter(v => v.rec.status === 'done').length} of ${work.length} done</strong></p><ul class="list">${vs.map(v => { const st = v.rec.status; return `<li><button type="button" class="item" data-a="${v.job.lock ? 'c-go' : 'c-visit'}" data-id="${esc(v.id)}"><span class="grow"><strong>${esc(v.job.name)}</strong><small>${esc([when(v.job), v.job.address].filter(Boolean).join(' · '))}</small></span><span class="end">${v.job.lock ? '<span class="tag sun">Enter PIN</span>' : st === 'done' ? '<span class="tag ok">Done</span>' : st === 'skipped' ? 'Cancelled' : myRun(v) ? '<span class="tag sun">Timer running</span>' : ''}</span></button></li>`; }).join('')}</ul>` : `<p class="mute">Nothing for you ${S.day === now ? 'today' : 'on this day'}. ${esc(nextUp(J))}</p>`}</div>`;
 }
+// All jobs in one list. Each opens in place; a locked one asks for its PIN first.
+const planList = (j, x) => j.files?.length ? `<ul class="list">${j.files.map(f => `<li class="row between nowrap" style="padding:6px 0"><span style="overflow-wrap:anywhere">${esc(f.name)}</span>${btn('c-file', 'View', '', `data-v="${esc(f.id)}" data-id="${esc(j.id)}" ${x || ''}`)}</li>`).join('')}</ul>` : '';
+function crewJobBody(x) {
+  if (shut(x.id)) return `<form class="pinbox" data-id="${esc(x.id)}"><label>PIN from the office<input id="c-pin" inputmode="numeric" maxlength="8" autocomplete="off" value="${esc(S.pinTry)}"></label>${btn('c-unlock', 'Open job', 'go', `data-id="${esc(x.id)}"`)}</form>${S.pinMsg ? `<p class="warn" role="alert">${esc(S.pinMsg)}</p>` : ''}`;
+  const j = D.jobs[x.id]; if (!j) return '<p class="mute">Opening…</p>';
+  const now = L.today(), today = L.visitsOn([j], D.visits, now)[0]; let next; for (let i = 1; !today && !next && i < 60; i++) next = L.visitsOn([j], D.visits, L.add(now, i))[0];
+  const A1 = j.areas?.length ? j.areas : L.groupTasks(j.tasks || []);
+  return `${today ? `<div>${btn('c-visit', today.rec.status === 'done' ? 'See today’s visit' : 'Open today’s visit', 'go', `data-id="${esc(today.id)}"`)}</div>` : `<p class="mute">${next ? `Next visit ${esc(nice(next.date))}${j.time ? ', ' + esc(when(j)) : ''}` : 'No visits coming up'}</p>`}
+    ${facts([['Address', j.address && `<a href="https://maps.apple.com/?daddr=${esc(encodeURIComponent(j.address))}" target="_blank" rel="noopener">${esc(j.address)}</a>`, 1], ['Schedule', repeat(j)], ...siteFacts(j), ['Contact', [j.contact, j.role].filter(Boolean).join(', ')], ['Phone', tel(j.phone), 1], ['Notes', j.notes]])}
+    ${j.files?.length ? `<section><h4>Floor plans and files</h4>${planList(j)}</section>` : ''}
+    ${A1.length ? `<section><h4>Checklist</h4>${A1.map(a => `<details><summary>${esc(a.name || 'General')} (${a.tasks.length})</summary><ul class="plain">${a.tasks.map(t => `<li>${esc(t.t)}${t.f && t.f !== 'visit' ? ` <span class="tag">${CATALOG.WHEN[t.f]}</span>` : ''}</li>`).join('')}</ul></details>`).join('')}</section>` : '<p class="mute">No checklist for this job yet.</p>'}`;
+}
+function crewJobRows() {
+  const q = (S.cq || '').toLowerCase().trim(), X = crewLines().filter(x => !q || x.name.toLowerCase().includes(q));
+  return X.length ? `<ul class="list drop">${X.map(x => { const on = S.cOpen === x.id, id = esc(x.id); return `<li><button type="button" class="item" data-a="c-drop" data-id="${id}" aria-expanded="${on}"><span class="grow"><strong>${esc(x.name)}</strong>${x.mine ? '<small>Assigned to you</small>' : ''}</span><span class="end">${shut(x.id) ? '<span class="tag">Locked</span>' : ''}${svg('<path d="M6 9l6 6 6-6"/>')}</span></button>${on ? `<div class="dropbody">${crewJobBody(x)}</div>` : ''}</li>`; }).join('')}</ul>` : `<p class="mute">${q ? 'No jobs match.' : 'No jobs yet. The office can assign you to one.'}</p>`;
+}
+const crewJobs = note => head('Jobs', '', crewLines().length > 6 ? `<input id="c-q" type="search" placeholder="Search jobs" aria-label="Search jobs" value="${esc(S.cq)}" style="margin-top:16px">` : '') + `<div class="wrap" id="cjobs">${note}${crewJobRows()}</div>`;
 const myWeek = from => L.timesheet(Object.fromEntries(Object.entries(D.visits).map(([id, v]) => [id, { ...v, clock: v.clock?.[S.me.id] ? { [S.me.id]: v.clock[S.me.id] } : {}, log: (v.log || []).filter(e => e.who === S.me.name) }])), [], from).reduce((o, r) => ({ hours: o.hours + r.hours, days: o.days.map((h, i) => h + r.days[i]), items: [...o.items, ...r.items] }), { hours: 0, days: Array(7).fill(0), items: [] });
 function crewHours(note) {
   const ws = L.weekStart(L.today());
@@ -535,20 +588,28 @@ Object.assign(SHEETS, {
     const now = L.today(), st = r.status, run = myRun(v), log = L.entries(r), mine = log.filter(e => e.pid === S.me.id || (!e.pid && e.who === S.me.name)), others = log.filter(e => !mine.includes(e)), can = v.date <= now && st !== 'skipped', todos = (j.todos || []).filter(t => !t.done), names = Object.entries(r.crewNotes || {}).filter(([p, n]) => p !== S.me.id && n?.text);
     const prev = Object.keys(D.visits).filter(x => D.visits[x].jobId === j.id && D.visits[x].status === 'done').map(findVisit).filter(x => x.date < v.date).sort((a, b) => b.date.localeCompare(a.date))[0], f = prev && doneFacts(prev);
     return [j.name, `<p>${esc(nice(v.date, { weekday: 'long', month: 'long', day: 'numeric' }))}${j.time ? ', ' + esc(when(j)) : ''} ${st === 'done' ? '<span class="tag ok">Done</span>' : st ? '<span class="tag red">Cancelled</span>' : ''}</p>
-    ${can || mine.length ? `<section class="time"><h3>My time</h3>${mine.length ? `<ul class="plain">${mine.map(e => `<li>${esc(clock(hm(e.start)))} to ${e.stop ? esc(clock(hm(e.stop))) + `, ${hrs(L.span(e))}` : 'now'}</li>`).join('')}</ul>` : ''}${run ? `<div>${btn('c-stop', 'Stop timer', 'sun')}</div>` : can && !st && L.gap(v.date, now) <= 1 ? `<div>${btn('c-start', 'Start timer', 'sun')}</div>` : ''}${others.length ? `<small>Also here: ${esc([...new Set(others.map(e => e.who || 'Someone'))].join(', '))}</small>` : ''}</section>` : ''}
+    ${can || mine.length ? `<section class="time"><h3>My time</h3>${mine.length ? `<ul class="plain">${mine.map(e => `<li>${esc(clock(hm(e.start)))} to ${e.stop ? esc(clock(hm(e.stop))) + `, ${hrs(L.span(e))}` : `now, ${hrs((Date.now() - new Date(e.start)) / 36e5)}`}</li>`).join('')}</ul>` : ''}${run ? `<div>${btn('c-stop', 'Stop timer', 'sun')}</div>` : can && !st && L.gap(v.date, now) <= 1 ? `<div>${btn('c-start', 'Start timer', 'sun')}</div>` : ''}${others.length ? `<small>Also here: ${esc([...new Set(others.map(e => e.who || 'Someone'))].join(', '))}</small>` : ''}</section>` : ''}
     ${facts([['Address', j.address && `<a href="https://maps.apple.com/?q=${esc(encodeURIComponent(j.address))}" target="_blank" rel="noopener">${esc(j.address)}</a>`, 1], ...siteFacts(j), ['Contact', [j.contact, j.role].filter(Boolean).join(', ')], ['Phone', tel(j.phone), 1], ['Crew', j.crew], ['Planned', j.hours ? hrs(j.hours) : ''], ['Notes', j.notes]])}
     ${can ? tickList(v).replaceAll('data-a="v-task"', 'data-a="c-task"') : tasksOf(v).length ? `<section><h3>Task list</h3><ul class="plain">${tasksOf(v).map(x => `<li>${esc(x)}</li>`).join('')}</ul></section>` : ''}
     ${todos.length && can ? `<section><h3>Extra to-dos</h3>${todos.map(x => `<label class="tick"><input type="checkbox" id="ct-${esc(x.id)}" data-a="c-todo" data-v="${esc(x.id)}"${r.didTodos?.includes(x.id) ? ' checked' : ''}><span>${esc(x.t)}</span></label>`).join('')}</section>` : ''}
     ${can ? `${field('note', 'My notes for the office', { area: 1, v: d.note ?? r.crewNotes?.[S.me.id]?.text ?? '', ph: 'Anything broken, missing or left undone' })}<div>${btn('c-note', 'Save notes')}</div>` : ''}${names.map(([, n]) => `<p><strong>${esc(n.who)}:</strong> ${esc(n.text)}</p>`).join('')}
     ${can || r.photos?.length ? `<section class="time"><h3>Photos</h3>${pics(r.photos)}${can ? `<div>${btn('c-pic', 'Add photos')}</div>` : ''}</section>` : ''}
-    ${j.files?.length ? `<section class="time"><h3>PDFs from the office</h3><ul class="list">${j.files.map(x => `<li><strong style="overflow-wrap:anywhere">${esc(x.name)}</strong><div>${btn('c-file', 'View', '', `data-v="${esc(x.id)}"`)}</div></li>`).join('')}</ul></section>` : ''}
+    ${j.files?.length ? `<section class="time"><h3>Floor plans and files</h3>${planList(j, `data-visit="${esc(v.id)}"`)}</section>` : ''}
     ${f ? `<section class="time"><h3>Last time, ${esc(nice(prev.date))}</h3>${f.ticked.length ? `<ul class="plain yes">${f.ticked.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<p class="mute">Marked done without ticking tasks.</p>'}${f.missed.length ? `<p><strong>Not ticked:</strong> ${esc(f.missed.join('; '))}</p>` : ''}${f.note ? `<p>${esc(f.note)}</p>` : ''}</section>` : ''}
     ${can ? `<div>${st === 'done' ? (r.doneBy === S.me.id && L.gap(v.date, now) <= 1 ? btn('c-reopen', 'Not finished yet') : '') : btn('c-done', 'Mark visit done', 'go')}</div>` : ''}`];
   },
-  'c-file': d => [d.name, d.err ? `<p class="warn">${esc(d.err)}</p>` : d.pages ? d.pages.map((p, i) => `<img class="sheetpage" src="${esc(p)}" alt="Page ${i + 1}">`).join('') : '<p>Opening the PDF…</p><progress></progress>', btn('c-visit', 'Back', '', `data-id="${esc(d.visit)}"`)],
+  'c-file': d => [d.name, d.err ? `<p class="warn">${esc(d.err)}</p>` : d.pages ? d.pages.map((p, i) => `<img class="sheetpage" src="${esc(p)}" alt="Page ${i + 1}">`).join('') : '<p>Opening the PDF…</p><progress></progress>', d.visit ? btn('c-visit', 'Back', '', `data-id="${esc(d.visit)}"`) : ''],
 });
 const CREWDO = {
   'c-visit'(b) { open('c-visit', { id: b.dataset.id }); },
+  'c-drop'(b) { document.activeElement?.blur(); S.cOpen = S.cOpen === b.dataset.id ? '' : b.dataset.id; S.pinMsg = S.pinTry = ''; draw(); $('#c-pin')?.focus(); },
+  'c-go'(b) { S.tab = 'jobs'; S.cOpen = b.dataset.id.slice(0, -11); S.pinMsg = S.pinTry = S.cq = ''; draw(); $('#c-pin')?.scrollIntoView({ block: 'center' }); $('#c-pin')?.focus(); },
+  async 'c-unlock'(b) {
+    const id = b.dataset.id, pin = ($('#c-pin').value || '').trim(); if (!L.goodPin(pin)) { S.pinTry = pin; S.pinMsg = 'A PIN has 4 to 8 digits.'; document.activeElement?.blur(); return draw(); }
+    $('#c-pin').blur(); S.pinTry = pin; S.pinMsg = ''; b.closest('.dropbody').innerHTML = '<p>Checking…</p>';
+    try { await NET.unlock(id, pin, lineOf(id).lock); S.pinMsg = S.pinTry = ''; S.watchJobs(); } catch (e) { S.pinTry = ''; S.pinMsg = e?.say || 'That didn’t work. Check your connection and try again.'; }
+    draw();
+  },
   async 'c-start'() {
     const id = V(), j = D.jobs[id.slice(0, -11)], e = newId(), at = { who: S.me.name, start: new Date().toISOString() }, busy = Object.keys(D.visits).map(findVisit).find(v => v.job && myRun(v)); if (busy) return toast(`Your timer is still running at ${busy.job.name}. Stop that one first.`);
     if (!await crewSave(id, crewClock(e, at)) || S.me.gps !== 'yes' || !j?.loc || !navigator.geolocation) return;
@@ -561,15 +622,18 @@ const CREWDO = {
   'c-done'() { const v = findVisit(V()), e = myRun(v), at = new Date().toISOString(), t = ($('#i-note')?.value || '').trim(); crewSave(v.id, { status: 'done', doneAt: at, doneBy: S.me.id, ...(e ? crewClock(e.id, { stop: at }) : {}), ...(t !== (v.rec.crewNotes?.[S.me.id]?.text || '') ? { crewNotes: { [S.me.id]: { who: S.me.name, text: t } } } : {}) }, `${v.job.name} done.`); },
   'c-reopen'() { crewSave(V(), { status: NET.gone(), doneAt: NET.gone(), doneBy: NET.gone() }, 'Reopened.'); },
   'c-pic'() { const id = V(); pick(async fs => { const ids = await storePics(fs, id.slice(0, -11)); if (ids.length) await crewSave(id, { photos: NET.add(...ids) }); }, { many: 1 }); },
-  async 'c-file'(b) { const visit = V(), f = D.jobs[visit.slice(0, -11)].files.find(x => x.id === b.dataset.v); open('c-file', { name: f.name, visit }); const mine = S.sheet; try { const pages = await renderPages(await getFile(f), () => S.sheet === mine); if (!pages) return; mine.d = { ...mine.d, pages }; } catch (e) { mine.d = { ...mine.d, err: e?.say || 'That PDF could not be opened.' }; } if (S.sheet === mine) drawSheet(); },
+  async 'c-file'(b) { const visit = b.dataset.visit || '', f = D.jobs[b.dataset.id].files.find(x => x.id === b.dataset.v); open('c-file', { name: f.name, visit }); const mine = S.sheet; try { const pages = await filePages(f, () => S.sheet === mine); if (!pages) return; mine.d = { ...mine.d, pages }; } catch (e) { mine.d = { ...mine.d, err: e?.say || 'That PDF could not be opened.' }; } if (S.sheet === mine) drawSheet(); },
   async 'c-leave'() { if (!S.leaveSure) { S.leaveSure = 1; return draw(); } S.leaveSure = 0; if (!navigator.onLine) { draw(); return toast('You’re offline. Connect first, so your work is sent before you sign out.'); } try { await NET.leave(); } catch { draw(); toast('That didn’t work. Try again.'); } },
 };
 const OWNERDO = {
+  pins() { if (C.err || C.pinErr) watchCrew(); open('pins', {}); },
+  async 'pin-fill'(b) { b.disabled = true; let n = 0; for (const j of list('jobs')) if (j.status === 'active' && !j.pin) { const r = new Uint32Array(1); crypto.getRandomValues(r); if (await put('jobs', { ...D.jobs[j.id], pin: String(r[0] % 10000).padStart(4, '0'), pinAt: newId() })) n++; } drawSheet(); toast(`${n} PIN${n === 1 ? '' : 's'} set. Copy the list to share them.`); },
+  'pin-copy'() { copy(list('jobs').filter(j => j.status === 'active' && j.pin).sort((a, b) => a.name.localeCompare(b.name)).map(j => `${j.name}: ${j.pin}`).join('\n')); },
   logins() { if (C.err) watchCrew(); open('logins', {}); }, login(b) { open('login', { id: b.dataset.id }); }, 'lg-retry'() { watchCrew(); redrawLogin(); },
   async 'lg-on'(b) { const id = V(); b.disabled = true; const code = NET.mint(); try { await NET.commit([[['/crewcodes', code], { book: NET.book, person: id }], [['invites', id], { code, made: new Date().toISOString() }]], true); toast('Login is on.'); } catch (e) { if (e?.code === 'permission-denied') C.err = 'rules'; else toast('That didn’t work. Check your connection and try again.'); redrawLogin(); } },
   async 'lg-off'() { const d = S.sheet.d; if (!d.sure) { d.sure = 1; return drawSheet(); } d.sure = 0; if (!navigator.onLine) { drawSheet(); return toast('You’re offline. Connect first, so the login really ends.'); } try { await NET.commit(offOps(d.id), true); toast('Login turned off.'); } catch { toast('That didn’t work, so the login is still on. Try again.'); } redrawLogin(); },
   async 'lg-copy'() { const p = people().find(x => x.id === V()); copy(`Your Shinebook login, ${p.name}:\n1. Open ${location.origin + location.pathname} in Safari.\n2. Tap Share, then Add to Home Screen.\n3. Open Shinebook from its new icon, tap Enter a code and type ${NET.show(C.invites[p.id].code)}`); },
-  async 'tf-crew'(b) { const j = D.jobs[V()], f = j.files.find(x => x.id === b.dataset.v), on = !f.crew; try { for (const id of f.parts) await ref('photos', id).patch({ job: on ? j.id : undefined }); if (await put('jobs', { ...D.jobs[j.id], files: D.jobs[j.id].files.map(x => x.id === f.id ? { ...x, crew: on } : x) })) toast(on ? 'Crew on this job can open it now. Check it has no prices in it.' : 'Hidden from crew.'); drawSheet(); } catch { toast('That didn’t work. Check your connection and try again.'); } },
+  async 'tf-crew'(b) { const j = D.jobs[V()], f = j.files.find(x => x.id === b.dataset.v), on = !f.crew; try { for (const id of f.parts) await ref('photos', id).patch({ job: on ? j.id : undefined }); if (await put('jobs', { ...D.jobs[j.id], files: D.jobs[j.id].files.map(x => x.id === f.id ? { ...x, crew: on } : x) })) toast(on ? 'Crew who can open this job can see it now. Check it has no prices in it.' : 'Hidden from crew.'); drawSheet(); } catch { toast('That didn’t work. Check your connection and try again.'); } },
 };
 // ---------- bids: details, areas, price, proposal, follow-up ----------
 const BID_STEPS = [['info', 'Details'], ['areas', 'Areas'], ['price', 'Price'], ['proposal', 'Proposal'], ['follow', 'Follow-up']];
@@ -1059,15 +1123,17 @@ const A = {
   'todo-add'() { const j = D.jobs[V()], t = (S.sheet.d.todo || '').trim(); if (!t) return $('#i-todo').focus(); S.sheet.d.todo = ''; put('jobs', { ...j, todos: [...(j.todos || []), { id: newId(), t, added: L.today(), done: '' }] }); drawSheet(); $('#i-todo').focus(); },
   todo(b) { const j = D.jobs[b.dataset.id]; put('jobs', { ...j, todos: j.todos.map(t => t.id === b.dataset.v ? { ...t, done: b.checked ? L.today() : '' } : t) }); if (S.sheet?.kind === 'ticket') drawSheet(); },
   'todo-del'(b) { const j = D.jobs[V()]; put('jobs', { ...j, todos: j.todos.filter(t => t.id !== b.dataset.v) }); drawSheet(); toast('To-do removed.', () => put('jobs', { ...D.jobs[j.id], todos: j.todos })); },
+  // Added from the job's own screen, a plan is meant for the crew, so it is shared straight away and says so.
+  'pl-add'() { const id = V(); pick(async fs => { for (const f of fs.slice(0, 5)) { const pdf = /\.pdf$/i.test(f.name) || f.type === 'application/pdf'; if (pdf && f.size > FILE_MAX) { toast(`${f.name} is over 5 MB. Save a smaller copy and try again.`); continue; } toast(`Saving ${f.name}…`); try { const x = { ...await (pdf ? putFile(f) : putImage(f)), crew: !!window.SHINE }; if (x.crew) for (const p of x.parts) await ref('photos', p).patch({ job: id }); const j = D.jobs[id]; if (j && await put('jobs', { ...j, files: [...(j.files || []), x] })) toast(x.crew ? 'Added. Crew who can open this job can see it.' : 'Added.'); } catch (e) { e?.say ? toast(e.say) : picFail(e); } } if (S.sheet?.kind === 'job') drawSheet(); }, { accept: 'application/pdf,.pdf,image/*', many: 1 }); },
   'tf-add'() { const id = V(); pick(async fs => { for (const f of fs.slice(0, 5)) { if (f.size > FILE_MAX) { toast(`${f.name} is over 5 MB. Save a smaller copy and try again.`); continue; } toast(`Saving ${f.name}…`); try { const x = await putFile(f), j = D.jobs[id]; if (j && await put('jobs', { ...j, files: [...(j.files || []), x] })) toast('PDF attached.'); } catch (e) { e?.say ? toast(e.say) : picFail(e); } } if (S.sheet?.kind === 'ticket') drawSheet(); }, { accept: 'application/pdf,.pdf', many: 1 }); },
   async 'tf-get'(b) { const f = D.jobs[V()].files.find(x => x.id === b.dataset.v); try { await saveFile(f.name, await getFile(f)); } catch (e) { toast(e?.say || 'That PDF could not be loaded. Check your connection.'); } },
   async 'tf-view'(b) {
-    const job = V(), f = D.jobs[job].files.find(x => x.id === b.dataset.v); open('file', { name: f.name, job }); const mine = S.sheet;
-    try { const n = {}, pages = await renderPages(await getFile(f), () => S.sheet === mine, n); if (!pages) return; mine.d = { ...mine.d, pages, more: n.of > 20 }; }
+    const job = V(), f = D.jobs[job].files.find(x => x.id === b.dataset.v); open('file', { name: f.name, job, back: S.sheet.kind }); const mine = S.sheet;
+    try { const n = {}, pages = await filePages(f, () => S.sheet === mine, n); if (!pages) return; mine.d = { ...mine.d, pages, more: n.of > 20 }; }
     catch (e) { mine.d = { ...mine.d, err: e?.say || 'That PDF could not be opened.' }; }
     if (S.sheet === mine) drawSheet();
   },
-  'tf-del'(b) { const j = D.jobs[V()], f = j.files.find(x => x.id === b.dataset.v); if (S.sheet.d.sure !== f.id) { S.sheet.d.sure = f.id; return toast('Tap Remove again to delete this PDF for good.'); } put('jobs', { ...j, files: j.files.filter(x => x !== f) }); dropPhotos(f.parts); drawSheet(); toast('PDF removed.'); },
+  'tf-del'(b) { const j = D.jobs[V()], f = j.files.find(x => x.id === b.dataset.v); if (S.sheet.d.sure !== f.id) { S.sheet.d.sure = f.id; return toast('Tap Remove again to delete this file for good.'); } put('jobs', { ...j, files: j.files.filter(x => x !== f) }); dropPhotos(f.parts); drawSheet(); toast('File removed.'); },
   proposal() { open('proposal', JSON.parse(JSON.stringify(conf()))); }, 'att-del'(b) { S.sheet.d.attach.splice(+b.dataset.v, 1); drawSheet(); },
   'att-add'() { const d = S.sheet.d; pick(async ([f]) => { try { let data; if (/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)) { const doc = await openPdf(f), pg = await doc.getPage(1), v = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: 1400 / Math.max(v.width, v.height) }), cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height; await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise; f = Object.assign(await new Promise(r => cv.toBlob(r, 'image/png')), { label: f.name }); doc.destroy(); } data = await shrink(f, 1400, 230000); d.attach.push({ id: await addPhoto(data), name: f.label || f.name || 'Page' }); if (S.sheet?.d === d) drawSheet(); } catch (e) { picFail(e); } }, { accept: 'image/*,application/pdf' }); },
   logo() { const d = S.sheet.d; pick(async ([f]) => { try { d.logo = await shrink(f, 420, 120000, 'image/png'); if (S.sheet?.d === d) drawSheet(); } catch { toast('That picture could not be opened.'); } }); }, 'logo-del'() { S.sheet.d.logo = ''; drawSheet(); },
@@ -1075,8 +1141,8 @@ const A = {
   async 'v-note'() { await setVisit(V(), { note: S.sheet.d.note ?? findVisit(V()).rec.note ?? '' }); toast('Notes saved.'); },
   'v-task'(b) { const v = findVisit(V()), t = tasksOf(v)[+b.dataset.v], k = new Set(v.rec.ticks || []); b.checked ? k.add(t) : k.delete(t); setVisit(V(), { ticks: [...k] }); },
   'add-visit'() { editJob({ freq: 'once', start: S.day, days: [] }); }, 'new-job'() { editJob({}); },
-  job(b) { open('job', { id: b.dataset.id }); }, 'j-edit'(b) { editJob(D.jobs[V()], b.dataset.v); }, step(b) { goStep(b.dataset.v); },
-  'j-dup'() { const { id, files, todos, ...j } = D.jobs[V()]; editJob({ ...j, name: j.name + ' (copy)' }); },
+  job(b) { open('job', { id: b.dataset.id }, b.dataset.tab ? { tab: b.dataset.tab } : {}); }, 'j-edit'(b) { editJob(D.jobs[V()], b.dataset.v); }, step(b) { goStep(b.dataset.v); },
+  'j-dup'() { const { id, files, todos, pin, pinAt, ...j } = D.jobs[V()]; editJob({ ...j, name: j.name + ' (copy)' }); },
   async 'j-pause'() { const j = D.jobs[V()]; put('jobs', { ...j, status: j.status === 'paused' ? 'active' : 'paused' }); drawSheet(); },
   'j-del'() { undoDel('jobs', V(), 'Job deleted.'); },
   async 'j-save'(b) {
@@ -1166,10 +1232,15 @@ const inspItems = j => (j?.areas?.length && j.areas.some(a => a.name) && L.flatT
 
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) A[b.dataset.a]?.(b); });
 if (NET) document.addEventListener('visibilitychange', () => { if (document.hidden && C.deep && !S.me) syncCrew(); });
+// Tap a plan to zoom in, and again to zoom out. Keep running times current while the app is open.
+document.addEventListener('click', e => { const g = e.target.closest?.('.sheetpage'); if (g) { const r = g.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height, w = g.parentElement, on = g.classList.toggle('zoom'); if (on && w) { const s = $('#sheet'), n = g.getBoundingClientRect(); s.scrollLeft += n.left + n.width * x - innerWidth / 2; s.scrollTop += n.top + n.height * y - innerHeight / 2; } else $('#sheet').scrollLeft = 0; } });
+setInterval(() => { if (!document.hidden && !S.sheet && S.ready && S.tab === 'schedule' && Object.values(D.visits).some(L.running)) draw(); }, 30000);
 addEventListener('online', () => S.me && draw()); addEventListener('offline', () => S.me && draw());
 document.addEventListener('input', e => {
   const t = e.target, s = t.dataset, v = t.type === 'checkbox' ? t.checked : t.value;
   if (t.id === 'q') { S.q = v; return draw(); }
+  if (t.id === 'c-q') { S.cq = v; $('#cjobs').innerHTML = crewJobRows(); return; }
+  if (t.id === 'c-pin') { S.pinTry = v; return; }
   const d = S.sheet?.d; if (!d) return;
   if (s.k) d[s.k] = v;
   else if (s.area) {
@@ -1211,6 +1282,11 @@ document.addEventListener('change', async e => {
   const t = e.target;
   if (t.id === 'add-area' && t.value) { S.sheet.kind === 'bid' ? addArea(t.value) : addJobArea(t.value); return; }
   if (t.id === 'add-task' && t.value) { const a = S.sheet.d.areas[S.sheet.area ?? +t.dataset.i], x = CATALOG.LIBRARY.includes(t.value) ? libTask(t.value) : myTasks().find(m => m.t === t.value); a.tasks.push({ f: 'visit', ...x }); a.mine = 1; return drawSheet(); }
+  if (t.dataset.pin) {
+    const j = D.jobs[t.dataset.pin], v = t.value.trim(); if (!j || v === (j.pin || '')) return;
+    if (v && !L.goodPin(v)) { t.value = j.pin || ''; return toast('Use 4 to 8 digits, numbers only.'); }
+    const { pin, pinAt, ...o } = j; if (await put('jobs', v ? { ...o, pin: v, pinAt: newId() } : o)) { toast(v ? `PIN set for ${j.name}.` : `${j.name} no longer has a PIN.`); redrawLogin(); } return;
+  }
   if (t.id === 'lg-see') { put('settings', { id: 'crew', people: people().map(p => p.id === V() ? { ...p, see: t.value } : p) }); return drawSheet(); }
   if (t.id === 'co-alarm' || t.id === 'co-contact') { put('settings', { ...crewOpt(), id: 'crewapp', [t.id.slice(3)]: t.value }); return; }
   if (t.id === 'job-from' && t.value) return jobFrom(t.value);
@@ -1235,7 +1311,7 @@ const dayAt = e => { const x = document.elementFromPoint(e.clientX, e.clientY); 
 document.addEventListener('pointermove', e => { if (!drag || e.pointerId !== drag.pid) return; drag.n.style.transform = `translate(${e.clientX - 40}px,${e.clientY - 60}px)`; const t = dayAt(e); if (drag.t !== t) { drag.t?.classList.remove('drop'); t?.classList.add('drop'); drag.t = t; } if (e.clientY < 90) scrollBy(0, -12); if (e.clientY > innerHeight - 110) scrollBy(0, 12); });
 const drop = e => { if (!drag || e.pointerId !== drag.pid) return; const { id, n } = drag, t = e.type === 'pointerup' && dayAt(e); n.remove(); drag.t?.classList.remove('drop'); drag = null; const to = t && (t.dataset.day || t.dataset.v); if (to && to !== findVisit(id).date) setVisit(id, { movedTo: to === id.slice(-10) ? undefined : to }, `Moved to ${nice(to)}.`); };
 document.addEventListener('pointerup', drop); document.addEventListener('pointercancel', drop);
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'i-todo') { e.preventDefault(); A['todo-add'](); } });
+document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'i-todo') { e.preventDefault(); A['todo-add'](); } if (e.key === 'Enter' && e.target.id === 'c-pin') { e.preventDefault(); $('[data-a=c-unlock]').click(); } if (e.key === 'Enter' && e.target.dataset.pin) e.target.blur(); });
 document.addEventListener('toggle', e => { if (S.sheet?.kind === 'ticket' && e.target.tagName === 'DETAILS') S.sheet.d.tasks = e.target.open; }, true);
 $('#sheet').addEventListener('cancel', e => { e.preventDefault(); A.close(); });
 addEventListener('beforeunload', e => { if (saving) e.preventDefault(); });

@@ -88,4 +88,8 @@ progress{width:100%;height:12px;accent-color:var(--blue)}
 .total label{color:#fff}.total input,.total select{color:var(--ink)}.total .lose{background:var(--sponge);color:#10163a;border-radius:8px;padding:6px 10px;font-weight:700}
 .sec{display:flex;align-items:center;gap:8px;min-height:52px}.sec input{flex:none;width:26px;height:26px}.sec .grow{flex:1;min-width:0}.fu{display:grid;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}.fu>label:not(.tick),.fu>.row{margin-left:36px}.scope h3{font-size:17px}h4{font-size:15px;margin:12px 0 2px}.facts details summary{min-height:28px;color:var(--link)}
 
-@media (max-width:759px){#nav.three-up{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media (max-width:759px){#nav.four-up{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.drop .item .end{display:flex;align-items:center;gap:8px}.drop .item svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;transition:transform .15s}.drop .item[aria-expanded=true] svg{transform:rotate(180deg)}.dropbody{display:grid;gap:14px;padding:4px 0 20px}.dropbody details{border-bottom:1px solid var(--line)}.dropbody details ul{padding-bottom:12px}.dropbody .facts details{border:0}
+.pinbox{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}.pins li{display:grid;grid-template-columns:minmax(0,1fr) 112px;gap:12px;align-items:center;padding:10px 0}.pins small{display:block}.pins input{text-align:center;font-variant-numeric:tabular-nums}
+.sheetpage{cursor:zoom-in}.sheetpage.zoom{width:250%;max-width:none;cursor:zoom-out}
+.bar{left:0}

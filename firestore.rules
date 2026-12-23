@@ -9,7 +9,21 @@ service cloud.firestore {
 
     // Crew logins are not members. They reach only the crew copy of the jobs listed for their person.
     function person(b) { return get(/databases/$(db)/documents/books/$(b)/staff/$(me())).data.person; }
-    function onSite(b, j) { return request.auth != null && j in get(/databases/$(db)/documents/books/$(b)/crew/$(person(b))).data.jobs; }
+    // A job with a PIN opens only for a person whose last recorded entry matches it. A new PIN locks everyone out again.
+    function opened(b, p, j) {
+      let pin = /databases/$(db)/documents/books/$(b)/pins/$(j);
+      return !exists(pin) || get(/databases/$(db)/documents/books/$(b)/opens/$(p + '_' + j)).data.pin == get(pin).data.pin;
+    }
+    function listed(b, p, j) { return j in get(/databases/$(db)/documents/books/$(b)/crew/$(p)).data.jobs; }
+    function onSite(b, j) { return request.auth != null && listed(b, person(b), j) && opened(b, person(b), j); }
+    // Every PIN entry is recorded and counted, right or wrong. After each fifth one there is a five minute wait.
+    function pinTry(b, id) {
+      let p = person(b);
+      let n = request.resource.data;
+      return request.auth != null && n.keys().hasOnly(['job', 'pin', 'n', 'at']) && id == p + '_' + n.job && listed(b, p, n.job)
+        && n.pin is string && n.pin.size() <= 8 && n.at == request.time
+        && (resource == null ? n.n == 1 : n.n == resource.data.n + 1 && (resource.data.n % 5 != 0 || request.time > resource.data.at + duration.value(5, 'm')));
+    }
     // What a crew login may change on a visit: ticks, done, new photos, and time and notes under their own id.
     function crewEdit(b, j, id) {
       let p = person(b);
@@ -70,6 +84,13 @@ service cloud.firestore {
       match /crew/{p} {
         allow read, write: if member(b);
         allow get: if request.auth != null && person(b) == p;
+      }
+      // Job PINs. Crew can never read one, only record an entry of their own.
+      match /pins/{j} { allow read, write: if member(b); }
+      match /opens/{id} {
+        allow read, delete: if member(b);
+        allow get: if request.auth != null && id.matches('^' + person(b) + '_.*$');
+        allow create, update: if pinTry(b, id);
       }
       match /sites/{j} {
         allow read, write: if member(b);

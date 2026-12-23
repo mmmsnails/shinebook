@@ -33,7 +33,7 @@ const db = { collection(path) {
   };
 } };
 const downloads = { async save({ filename, data }) {
-  const ext = filename.split('.').pop(), type = { pdf: 'application/pdf', csv: 'text/csv', json: 'application/json' }[ext] || 'application/octet-stream';
+  const ext = filename.split('.').pop(), type = { pdf: 'application/pdf', csv: 'text/csv', json: 'application/json', jpg: 'image/jpeg' }[ext] || 'application/octet-stream';
   const f = new File([data], filename, { type });
   if (/iPad|iPhone/.test(device()) && navigator.canShare?.({ files: [f] })) try { return await navigator.share({ files: [f] }); } catch (e) { if (e.name === 'AbortError') throw { code: 'declined' }; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
@@ -52,6 +52,18 @@ const net = {
   // ops: [path, data or null to delete, merge]. sure waits for the server instead of trusting the copy on this device.
   async commit(ops, sure) {
     for (let i = 0; i < ops.length; i += 400) { const w = F.writeBatch(fs); for (const [p, v, merge] of ops.slice(i, i + 400)) { const r = F.doc(fs, ...spot(p)); v === null ? w.delete(r) : w.set(r, v, merge ? { merge: true } : {}); } const c = w.commit(); await (sure ? c : settle(c)); }
+  },
+  // Jobs this phone has opened with a PIN. The server decides; this only saves asking again.
+  // Each is kept with the stamp of its PIN, so a changed PIN locks the job again.
+  opened: (id, stamp) => store.get('open').split(',').includes(`${id}:${stamp}`),
+  mark(id, stamp) { const l = store.get('open').split(',').filter(x => x && !x.startsWith(id + ':')); if (stamp) l.push(`${id}:${stamp}`); store.set('open', l.join(',')); },
+  async unlock(job, pin, stamp) {
+    if (!navigator.onLine) throw { say: 'You’re offline. A PIN can only be checked with a connection.' };
+    const r = F.doc(fs, 'books', book, 'opens', `${person}_${job}`), old = (await F.getDocFromServer(r)).data(), n = old?.n || 0;
+    const left = n && n % 5 === 0 ? Math.ceil((old.at.toMillis() + 3e5 - Date.now()) / 6e4) : 0; if (left > 0) throw { say: `Too many tries. Wait ${left} minute${left > 1 ? 's' : ''}, then try again.` };
+    try { await F.setDoc(r, { job, pin, n: n + 1, at: F.serverTimestamp() }); } catch (e) { if (e.code === 'permission-denied') throw { say: 'That could not be checked. Wait a few minutes, then try again.' }; throw e; }
+    try { await F.getDocFromServer(F.doc(fs, 'books', book, 'sites', job)); } catch (e) { if (e.code === 'permission-denied') throw { say: 'That PIN is not right. Ask the office for the current one.' }; throw e; }
+    net.mark(job, stamp);
   },
   // Ask the server whether this crew login still exists. Deleted logins aren't always announced to an open app.
   async check() { if (!person || leaving) return true; try { if ((await F.getDocFromServer(F.doc(fs, 'books', book, 'staff', auth.currentUser.uid))).exists()) return true; crewOff(); return false; } catch { return true; } },
@@ -107,7 +119,7 @@ function enter(id, p = '') {
 }
 // This device lost access: forget everything it stored, then start over at the welcome screen.
 async function wipe(why) {
-  if (leaving) return; leaving = true; store.set('book', ''); store.set('crew', ''); store.set('why', why);
+  if (leaving) return; leaving = true; store.set('book', ''); store.set('crew', ''); store.set('open', ''); store.set('why', why);
   stops.forEach(f => f());
   try { await F.terminate(fs); await F.clearIndexedDbPersistence(fs); } catch {}
   try { await F.signOut(auth); } catch {}
