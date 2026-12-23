@@ -25,6 +25,28 @@ const CATALOG = (() => {
     'Salon floor': [1800, 'care', 'Vinyl'], 'Play areas': [2000, 'care', 'Vinyl'], 'Reading rooms and shelves': [4000, 'public', 'Carpet'], 'Teller and service area': [3000, 'entry', 'Carpet'], 'Guest rooms': [900, 'home', 'Carpet'], 'Outdoor entrance': [6000, 'hall', 'Concrete'],
     'Other': [2500, 'hall', 'Mixed'],
   };
+  // Floor mix: how much of an area is carpet. The rest is hard floor or wood.
+  const FLOORS = { 'All carpet': 1, 'Mostly carpet': .75, 'Half carpet, half hard': .5, 'Mostly hard floor': .25, 'All hard floor': 0, 'All wood': 0 };
+  const MIX = { Carpet: ['All carpet'], Vinyl: ['All hard floor', 'yes'], Tile: ['All hard floor'], Concrete: ['All hard floor'], Rubber: ['All hard floor'], Wood: ['All wood'], Mixed: ['Half carpet, half hard'] };
+  // Things counted one by one: [name, minutes each time].
+  const ITEMS = {
+    wet: [['Toilets', 3], ['Urinals', 2], ['Sinks', 1.5], ['Showers', 5]], entry: [['Glass doors', 2], ['Entrance mats', 1.5]], kitchen: [['Microwaves', 2], ['Refrigerators', 3], ['Tables', 1]],
+    office: [['Desks', .5], ['Whiteboards', 1]], public: [['Drinking fountains', 1.5], ['Tables', 1]], lift: [['Elevator cars', 5]], care: [['Sinks', 1.5]], hall: [['Drinking fountains', 1.5]],
+  };
+  // How much of an area's time each task takes, relative to the others.
+  const weigh = t => [[/toilets/i, 4], [/vacuum carpet/i, 3], [/machine scrub/i, 4], [/buff/i, 3], [/wash walls/i, 3], [/^mop/i, 2.5], [/damp mop/i, 2], [/^sweep/i, 1.5], [/dust (desks|surfaces|high)/i, 2], [/inside the microwave/i, 2], [/counters|seating|surfaces|mirrors/i, 1.5], [/spot clean/i, .8]].find(x => x[0].test(t))?.[1] || 1.2;
+  const mark = (t, f, x) => ({ t, f, w: weigh(t), ...x });
+  // Floor tasks follow the floor mix, so changing the floor changes the work and the time.
+  function floorTasks(kind, floor, wax) {
+    const c = FLOORS[floor] ?? .5, out = [];
+    if (kind === 'heavy' && !c) return [mark('Sweep or machine scrub open floor', V, { s: 'h' })];
+    if (c) out.push(mark('Vacuum carpet', V, { s: 'c' }), mark('Spot clean carpet stains', W, { s: 'c' }));
+    if (floor === 'All wood') out.push(mark('Sweep wood floors with a dust mop', V, { s: 'h' }), mark('Damp mop wood floors with wood cleaner', W, { s: 'h' }));
+    else if (c < 1) ['wet', 'care', 'kitchen'].includes(kind) ? out.push(mark('Mop hard floors with disinfectant', V, { s: 'h' })) : out.push(mark('Sweep or dust mop hard floors', V, { s: 'h' }), mark('Damp mop hard floors', V, { s: 'h' }));
+    if (wax && c < 1 && floor !== 'All wood') out.push(mark('Buff waxed floors', M, { s: 'h' }));
+    return out.map(t => ({ ...t, fl: 1 }));
+  }
+  const load = (tasks, c) => tasks.reduce((t, x) => t + (x.f === V ? x.w * (x.s === 'c' ? c : x.s === 'h' ? 1 - c : 1) : 0), 0);
   // Building: areas with the share of the total size each usually takes. Shares add up to 100.
   const BUILDINGS = {
     'Office': [['Open office', 45], ['Private offices', 20], ['Meeting rooms', 8], ['Hallways', 10], ['Lobby', 6], ['Kitchen or break room', 5], ['Restrooms', 6]],
@@ -67,14 +89,39 @@ const CATALOG = (() => {
     disinfect: { name: 'Disinfecting', unit: 'sq ft', freq: 'once', rates: { 'Spray and wipe by hand': 1200, 'Electrostatic sprayer': 8000, 'Fogging': 12000 }, start: ['Electrostatic sprayer'], all: t('Clean visibly dirty surfaces first', 'Apply disinfectant to touch points', 'Keep surfaces wet for the time on the label') },
   };
   const rates = s => SERVICES[s]?.rates || Object.fromEntries(Object.entries(AREAS).map(([k, v]) => [k, v[0]]));
-  const tasks = (s, type) => { const v = SERVICES[s]?.rates ? SERVICES[s].tasks?.[type] || SERVICES[s].all || [] : kinds[AREAS[type]?.[1] || 'hall']; return v.map(([text, f]) => ({ t: text, f })); };
-  const area = (s, type) => ({ type, sqft: '', rate: rates(s)[type] || 2500, floor: SERVICES[s]?.rates ? '' : AREAS[type]?.[2] || '', fixtures: '', tasks: tasks(s, type) });
+  const kindOf = type => AREAS[type]?.[1] || 'hall';
+  const FLOORY = /^(Vacuum or mop the floor|Mop with disinfectant|Mop the floor|Sweep or machine scrub open floor|Vacuum and mop floors)$/;
+  function tasks(s, type, floor, wax) {
+    if (SERVICES[s]?.rates) return (SERVICES[s].tasks?.[type] || SERVICES[s].all || []).map(([t, f]) => ({ t, f }));
+    const [mix, w] = floor ? [floor, wax] : MIX[AREAS[type]?.[2]] || MIX.Mixed, kind = kindOf(type);
+    return [...kinds[kind].filter(x => !FLOORY.test(x[0])).map(([t, f]) => mark(t, f)), ...(kind === 'lift' ? [] : floorTasks(kind, mix, w))];
+  }
+  function area(s, type) {
+    const base = { type, name: '', qty: '', len: '', wid: '', sqft: '', rate: rates(s)[type] || 2500, level: 'average', f: V, floor: '', wax: '', items: [], tasks: tasks(s, type) };
+    if (SERVICES[s]?.rates) return base;
+    const [floor, wax = ''] = MIX[AREAS[type]?.[2]] || MIX.Mixed, kind = kindOf(type);
+    // ref is the usual load at the listed speed. More or fewer tasks move the time away from it.
+    return { ...base, floor, wax, wet: kind === 'wet' ? 1 : 0, items: (ITEMS[kind] || []).map(([n, m]) => ({ n, m, q: '', f: V })), ref: Math.round(load(base.tasks, FLOORS[floor]) * 100) / 100 };
+  }
+  // Swap the floor tasks after the floor type changes; everything else the person edited stays.
+  const refloor = a => { a.tasks = [...a.tasks.filter(t => !t.fl), ...(kindOf(a.type) === 'lift' ? [] : floorTasks(kindOf(a.type), a.floor, a.wax))]; };
+  const porter = () => ({ type: 'Day porter', name: '', porter: 1, hours: 4, f: V, sqft: '', items: [], tasks: ['Check and restock restrooms', 'Wipe break room tables and counters', 'Keep entrance glass clean', 'Mop up spills and tracked-in water', 'Empty full bins', 'Tidy shared areas', 'Check in with the building manager'].map(t => ({ t, f: V })) });
+  // Every standard task, for adding one to any area.
+  const LIBRARY = [...new Set([...Object.values(kinds).flat().map(x => x[0]).filter(x => !FLOORY.test(x)), 'Vacuum carpet', 'Spot clean carpet stains', 'Sweep or dust mop hard floors', 'Damp mop hard floors', 'Buff waxed floors', 'Wash inside windows', 'Vacuum upholstered seating', 'Wipe light switches and door handles', 'Clean drinking fountains', 'Take recycling out', 'Wash bins inside and out', 'Dust air vents', 'Wipe phones and keyboards', 'Clean partition glass', 'Descale taps and showers', 'Lock up and set the alarm'])].sort();
+  // Extras that add time: [name, minutes, minutes per 1,000 units].
+  const EXTRAS = {
+    house: [['Pets in the home', 15, 0], ['Inside the oven', 30, 0], ['Inside the fridge', 25, 0], ['Inside windows', 0, 20]], carpet: [['Move furniture', 0, 25], ['Protect the carpet', 0, 12], ['Deodorize', 0, 8]],
+    window: [['Set up ladders', 30, 0], ['Remove stickers or paint', 0, 900]], floor: [['Move furniture', 0, 25], ['Extra coat of finish', 0, 40]], move: [['Inside the oven', 30, 0], ['Inside the fridge', 25, 0], ['Inside windows', 0, 25], ['Haul away trash', 45, 0]],
+    construction: [['Remove stickers and labels', 0, 20], ['Windows inside and out', 0, 45], ['Haul away debris', 60, 0]], disinfect: [['Post notices and close off areas', 20, 0]], janitorial: [],
+  };
+  // Paper, soap and liners: [name, what a case holds, units in a case, units one person uses a day, rough cost of a case].
+  const SUPPLIES = [['Toilet paper, 2-ply', '96 rolls of 500 sheets', 48000, 25, 60], ['Toilet paper, 1-ply', '96 rolls of 1,000 sheets', 96000, 40, 70], ['Roll towels', '6 rolls of 800 feet', 4800, 2.5, 55], ['Folded towels', '4,000 towels', 4000, 3, 35], ['Hand soap', '4 gallons', 15140, 3, 45], ['Small bin liners', '1,000 liners', 1000, .125, 40]];
   // The areas a new bid starts with; a total size spreads across them by share.
   function areas(service, building, total) {
     const s = SERVICES[service]; total = +total || 0;
     if (s.rates) return s.start.map((k, i) => ({ ...area(service, k), sqft: total ? (s.same ? total : { house: [35, 40, 13, 12], move: [75, 13, 12] }[service] ? Math.round(total * { house: [35, 40, 13, 12], move: [75, 13, 12] }[service][i] / 100) : total) : '' }));
     return (BUILDINGS[building] || BUILDINGS['Other building']).map(([k, share]) => ({ ...area(service, k), sqft: total ? Math.round(total * share / 100) : '' }));
   }
-  return { AREAS, BUILDINGS, SERVICES, FLOORS: ['Carpet', 'Vinyl', 'Tile', 'Wood', 'Concrete', 'Rubber', 'Mixed'], WHEN: { visit: 'Every visit', week: 'Weekly', month: 'Monthly', quarter: 'Every 3 months' }, rates, tasks, area, areas };
+  return { AREAS, BUILDINGS, SERVICES, FLOORS, MIX, ITEMS, EXTRAS, SUPPLIES, LIBRARY, WHEN: { visit: 'Every visit', week3: '3 times a week', week2: '2 times a week', week: 'Weekly', month2: 'Twice a month', month: 'Monthly', quarter: 'Every 3 months', half: 'Every 6 months', year: 'Yearly' }, rates, tasks, area, areas, refloor, porter, kindOf, task: t => mark(t, V, /carpet/i.test(t) ? { s: 'c' } : /hard floors|waxed/i.test(t) ? { s: 'h' } : {}) };
 })();
 if (typeof module !== 'undefined') module.exports = CATALOG;

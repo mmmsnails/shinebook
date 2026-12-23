@@ -45,19 +45,73 @@ const L = (() => {
     return { once: 1, weekly: n * 52 / 12, biweekly: n * 26 / 12, every4: n * 13 / 12, monthly: 1 }[freq] || 1;
   }
 
-  // Time for one area. Counting fixtures (toilets, sinks, urinals) replaces the size-based time, since it is more exact.
-  const areaHours = a => num(a.fixtures) > 0 ? num(a.fixtures) * 3 / 60 : num(a.rate) > 0 ? num(a.sqft) / num(a.rate) : 0;
+  // How many times a month each task frequency comes round.
+  const PER = { visit: Infinity, week3: 13, week2: 26 / 3, week: 13 / 3, month2: 2, month: 1, quarter: 1 / 3, half: 1 / 6, year: 1 / 12 };
+  const share = (f, per, once) => once ? 1 : Math.min(1, (PER[f] ?? Infinity) / (per || 1));
+  const CARPET = { 'All carpet': 1, 'Mostly carpet': .75, 'Half carpet, half hard': .5, 'Mostly hard floor': .25 };
+  const LEVEL = { light: .85, average: 1, heavy: 1.25 };
+  // Average time one area takes per visit: size over speed, scaled by the tasks chosen and how often each is done,
+  // plus counted items and any tasks given their own minutes. Bids saved before tasks had weights keep their old time.
+  function areaHours(a, per = 1, once = true) {
+    const mine = share(a.f, per, once), at = f => share(f, per * mine, once);
+    if (a.porter) return num(a.hours) * mine;
+    if (num(a.fixtures) > 0) return num(a.fixtures) * 3 / 60;
+    const c = CARPET[a.floor] || 0, items = (a.items || []).reduce((t, x) => t + num(x.q) * num(x.m) * at(x.f) / 60, 0), own = (a.tasks || []).reduce((t, x) => t + num(x.min) * at(x.f) / 60, 0);
+    // Counted fixtures replace the usual restroom speed; the floor and walls still take time.
+    const rate = a.wet && items ? 2500 : num(a.rate), load = a.ref ? (a.tasks || []).reduce((t, x) => t + num(x.w) * (x.s === 'c' ? c : x.s === 'h' ? 1 - c : 1) * at(x.f), 0) / a.ref : 1;
+    return ((rate > 0 ? num(a.sqft) / rate * load : 0) + items) * (LEVEL[a.level] || 1) * mine + own * mine;
+  }
   // Average of several wages, weighted by the hours each person works.
   const avgWage = w => { const h = w.reduce((t, x) => t + num(x.hours), 0); return h ? cents(w.reduce((t, x) => t + num(x.wage) * num(x.hours), 0) / h) : 0; };
   function price(b) {
-    const hours = b.areas.reduce((t, a) => t + areaHours(a), 0) + num(b.extraHours);
-    const labor = hours * num(b.wage) * (1 + num(b.payroll) / 100);
-    const supplies = labor * num(b.supplies) / 100, overhead = labor * num(b.overhead) / 100;
-    const other = num(b.other), cost = labor + supplies + overhead + other, m = Math.min(90, Math.max(0, num(b.margin)));
-    const suggested = cents(Math.max(cost / (1 - m / 100), hours ? num(b.minimum) : 0)), visit = num(b.fixed) > 0 ? cents(num(b.fixed)) : suggested;
-    const per = visitsPerMonth(b.freq, b.days);
-    return { hours, labor, supplies, overhead, other, cost, suggested, visit, profit: visit - cost, per, month: cents(visit * per), sqft: b.areas.reduce((t, a) => t + num(a.sqft), 0) };
+    const per = visitsPerMonth(b.freq, b.days), once = b.freq === 'once', sqft = b.areas.reduce((t, a) => t + num(a.sqft), 0);
+    const extra = (b.extras || []).reduce((t, x) => t + (num(x.m) + num(x.k) * sqft / 1000) / 60, 0);
+    // A home cleaned less often takes longer each time.
+    const slow = b.v >= 2 && b.service === 'house' ? { biweekly: 1.15, every4: 1.3, monthly: 1.3, once: 1.5 }[b.freq] || 1 : 1;
+    const calc = b.areas.reduce((t, a) => t + areaHours(a, per, once), 0) * slow + extra + num(b.extraHours), hours = num(b.hoursFix) > 0 ? num(b.hoursFix) : calc;
+    const wages = hours * num(b.wage), taxes = wages * num(b.payroll) / 100, labor = wages + taxes;
+    const supplies = labor * num(b.supplies) / 100, overhead = labor * num(b.overhead) / 100, paper = num(b.paper) / per;
+    const other = num(b.other), cost = labor + supplies + overhead + other + paper, m = Math.min(90, Math.max(0, num(b.margin)));
+    const at = x => cents(Math.max(cost / (1 - Math.min(90, Math.max(0, x)) / 100), hours ? num(b.minimum) : 0));
+    const suggested = b.method === 'rate' && num(b.hourly) > 0 ? cents(num(b.hourly) * hours) : at(m), own = num(b.fixed), monthly = own > 0 && b.fixedPer === 'month' && !once;
+    const visit = own > 0 ? cents(monthly ? own / per : own) : suggested, month = monthly ? cents(own) : cents(visit * per), profit = (monthly ? own / per : visit) - cost;
+    return { hours, calc, wages, taxes, labor, supplies, overhead, paper, other, cost, suggested, low: at(m - 10), high: at(m + 10), visit, profit, pct: visit ? Math.round(profit / visit * 1000) / 10 : 0, rate: hours ? cents(visit / hours) : 0, per, month, sqft };
   }
+  // Square feet by floor, for the totals under the area list.
+  function floors(areas) {
+    const o = { Carpet: 0, Waxed: 0, 'Hard floor': 0, Wood: 0 };
+    for (const a of areas) { const n = num(a.sqft), c = CARPET[a.floor] || 0; if (!n || !a.floor) continue; if (a.floor === 'All wood') o.Wood += n; else { o.Carpet += n * c; o[a.wax ? 'Waxed' : 'Hard floor'] += n * (1 - c); } }
+    return Object.entries(o).filter(x => x[1] >= .5).map(([k, v]) => [k, Math.round(v)]);
+  }
+  // Tasks due on one visit. Weekly, monthly and rarer tasks fall on the first visit of their period; "2 times a week" is spread out.
+  const label = (a, t) => a.name ? `${a.name}: ${t.t}` : t.t;
+  function dueTasks(j, s) {
+    if (!j.areas?.length) return j.tasks || [];
+    const all = j.areas.flatMap(a => a.tasks.map(t => ({ f: t.f, text: label(a, t) }))); if (j.freq === 'once') return all.map(t => t.text);
+    const known = {}, due = f => known[f] ??= (() => {
+      const y = s.slice(0, 5), mo = +s.slice(5, 7), dd = n => String(n).padStart(2, '0'), wk = weekStart(s);
+      const [from, to, n] = { week3: [wk, add(wk, 6), 3], week2: [wk, add(wk, 6), 2], week: [wk, add(wk, 6), 1], month2: +s.slice(8) < 16 ? [s.slice(0, 8) + '01', s.slice(0, 8) + '15', 1] : [s.slice(0, 8) + '16', s.slice(0, 8) + '31', 1], month: [s.slice(0, 8) + '01', s.slice(0, 8) + '31', 1],
+        quarter: [y + dd(mo - (mo - 1) % 3) + '-01', y + dd(mo - (mo - 1) % 3 + 2) + '-31', 1], half: [y + (mo < 7 ? '01-01' : '07-01'), y + (mo < 7 ? '06-31' : '12-31'), 1], year: [y + '01-01', y + '12-31', 1] }[f] || [];
+      if (!from) return true;
+      // Count from the job's own first visit when it began partway through a period.
+      let before = 0, total = 0; for (let d = from; d <= to; d = add(d, 1)) if (occurs({ ...j, status: 'active' }, d)) { total++; if (d < s) before++; }
+      return before === 0 || n >= total || Math.floor(before * n / total) !== Math.floor((before - 1) * n / total);
+    })();
+    return all.filter(t => due(t.f)).map(t => t.text);
+  }
+  // The rarer of two frequencies: a weekly task in an area cleaned monthly happens monthly.
+  const rarer = (a, b) => (PER[a] ?? Infinity) <= (PER[b] ?? Infinity) ? a || 'visit' : b || 'visit';
+  // What a won bid hands to the job: each area with its tasks and counted items.
+  const jobAreas = b => b.areas.map(a => ({ name: (a.name || a.type).trim(), ...(num(a.sqft) ? { sqft: num(a.sqft) } : {}), ...(a.floor ? { floor: a.floor } : {}), tasks: [...(a.tasks || []).filter(t => t.t.trim()).map(t => ({ t: t.t.trim(), f: rarer(a.f, t.f) })), ...(a.items || []).filter(x => num(x.q) > 0).map(x => ({ t: `Clean ${x.n.toLowerCase()} (${num(x.q)})`, f: rarer(a.f, x.f) }))] })).filter(a => a.tasks.length);
+  // Old task lists were plain lines, some written "Area: task". Sort them into areas without changing their text.
+  function groupTasks(lines) {
+    const n = {}, cut = l => { const m = /^([^:]{2,40}): (.+)$/.exec(l); return m ? [m[1], m[2]] : ['', l]; }, out = [];
+    for (const l of lines) n[cut(l)[0]] = (n[cut(l)[0]] || 0) + 1;
+    for (const l of lines) { let [a, t] = cut(l); if (a && n[a] < 2) [a, t] = ['', l]; let g = out.find(x => x.name === a); if (!g) out.push(g = { name: a, tasks: [] }); g.tasks.push({ t, f: 'visit' }); }
+    return out;
+  }
+  const flatTasks = areas => areas.flatMap(a => a.tasks.map(t => label(a, t)));
+  const paperCost = (people, days, rows) => cents(rows.reduce((t, r) => t + (r.on ? num(people) * days * r.use / r.units * num(r.cost) : 0), 0));
 
   // ---------- import ----------
   function parseTable(text) {
@@ -279,6 +333,6 @@ const L = (() => {
 
   const key = j => (j.name + '|' + (j.address || '')).toLowerCase().replace(/[^a-z0-9|]/g, '');
   const csv = rows => rows.map(r => r.map(c => { c = String(c ?? ''); if (/^[=+\-@\t]/.test(c) && isNaN(c)) c = "'" + c; return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(',')).join('\r\n');
-  return { DAYS, FREQ, FIELDS, areaHours, avgWage, entries, span, worked, running, timesheet, score, poor, aging, ticket, meters, gap, iso, date, today, add, dow, weekStart, monthEnd, isISO, num, cents, occurs, visitsOn, visitsPerMonth, price, parseTable, guessMap, pdfJobs, parseDate, parseTime, parseDays, parseFreq, toJob, key, csv };
+  return { DAYS, FREQ, FIELDS, areaHours, floors, dueTasks, rarer, jobAreas, groupTasks, flatTasks, paperCost, avgWage, entries, span, worked, running, timesheet, score, poor, aging, ticket, meters, gap, iso, date, today, add, dow, weekStart, monthEnd, isISO, num, cents, occurs, visitsOn, visitsPerMonth, price, parseTable, guessMap, pdfJobs, parseDate, parseTime, parseDays, parseFreq, toJob, key, csv };
 })();
 if (typeof module !== 'undefined') module.exports = L;
