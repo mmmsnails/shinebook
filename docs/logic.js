@@ -265,6 +265,11 @@ const L = (() => {
     }
     return Object.values(by).map(r => { const wage = num(people.find(p => p.name === r.who)?.wage); return { ...r, wage, pay: cents(r.hours * wage) }; }).sort((a, b) => a.who.localeCompare(b.who));
   }
+  // A job's week: visits due, visits from the week before, extra to-dos (open, or finished this week), and last week's extras.
+  function ticket(job, visits, inspections, from) {
+    const span7 = f => [...Array(7)].flatMap((_, i) => visitsOn([job], visits, add(f, i))), prev = add(from, -7), end = add(from, 6), within = (d, f) => d && d >= f && d <= add(f, 6);
+    return { job, now: span7(from), last: span7(prev), todos: (job.todos || []).filter(t => (t.added || '') <= end && (!t.done || within(t.done, from))), did: (job.todos || []).filter(t => within(t.done, prev)), checks: inspections.filter(i => i.jobId === job.id && within(i.date, prev)) };
+  }
   const GRADE = { pass: 1, fix: .5, fail: 0, 1: .2, 2: .4, 3: .6, 4: .8, 5: 1 };
   const score = items => { const g = items.filter(x => x.g); return g.length ? Math.round(g.reduce((t, x) => t + GRADE[x.g], 0) / g.length * 100) : null; };
   const poor = items => items.filter(x => x.g && GRADE[x.g] < .7);
@@ -274,6 +279,6 @@ const L = (() => {
 
   const key = j => (j.name + '|' + (j.address || '')).toLowerCase().replace(/[^a-z0-9|]/g, '');
   const csv = rows => rows.map(r => r.map(c => { c = String(c ?? ''); if (/^[=+\-@\t]/.test(c) && isNaN(c)) c = "'" + c; return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(',')).join('\r\n');
-  return { DAYS, FREQ, FIELDS, areaHours, avgWage, entries, span, worked, running, timesheet, score, poor, aging, meters, gap, iso, date, today, add, dow, weekStart, monthEnd, isISO, num, cents, occurs, visitsOn, visitsPerMonth, price, parseTable, guessMap, pdfJobs, parseDate, parseTime, parseDays, parseFreq, toJob, key, csv };
+  return { DAYS, FREQ, FIELDS, areaHours, avgWage, entries, span, worked, running, timesheet, score, poor, aging, ticket, meters, gap, iso, date, today, add, dow, weekStart, monthEnd, isISO, num, cents, occurs, visitsOn, visitsPerMonth, price, parseTable, guessMap, pdfJobs, parseDate, parseTime, parseDays, parseFreq, toJob, key, csv };
 })();
 if (typeof module !== 'undefined') module.exports = L;

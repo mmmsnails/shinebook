@@ -30,6 +30,8 @@ p=L.price({areas:[{sqft:1000,rate:1000}],wage:20,margin:20,fixed:'40',freq:'once
 A.equal(L.avgWage([{wage:20,hours:3},{wage:16,hours:1}]),19);
 const e=(a,b,w)=>({who:w,start:new Date(2026,0,a,8).toISOString(),stop:new Date(2026,0,a,8+b).toISOString()});
 const ts=L.timesheet({x:{jobId:'a',log:[e(5,2,'Ana'),e(6,1,'Ben')]},y:{jobId:'a',log:[e(12,4,'Ana')]},z:{start:e(5,1).start,stop:e(5,1).stop}},[{name:'Ana',wage:'20'}],'2026-01-04');
+const tk=L.ticket(j({freq:'weekly',days:[1],todos:[{id:1,t:'x',added:'2026-01-01',done:''},{id:2,t:'y',added:'2026-01-01',done:'2026-01-06'},{id:3,t:'z',added:'2026-01-20',done:''}]}),{'a_2026-01-05':{jobId:'a',date:'2026-01-05',status:'done'}},[{jobId:'a',date:'2026-01-08'},{jobId:'a',date:'2026-01-12'}],'2026-01-11');
+D([tk.now.map(v=>v.date),tk.last.map(v=>v.rec.status),tk.todos.map(t=>t.id),tk.did.map(t=>t.id),tk.checks.length],[['2026-01-12'],['done'],[1],[2],1]);
 A.equal(ts.length,3);A.equal(ts[0].pay,40);D(ts[0].days,[0,2,0,0,0,0,0]);
 A.equal(L.score([{g:'pass'},{g:'fix'},{g:''}]),75);A.equal(L.score([{g:'5'},{g:'3'}]),80);A.equal(L.poor([{g:'5'},{g:'3'},{g:'fail'}]).length,2);
 D(L.aging([{due:'2026-01-10',total:1},{due:'2025-12-31',total:2},{due:'2025-09-01',total:3}],'2026-01-10'),[1,2,0,0,3]);
