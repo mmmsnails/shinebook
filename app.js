@@ -101,7 +101,7 @@ function pick(fn, o = {}) { const f = $('#f-pic'); f.accept = o.accept || 'image
 
 // ---------- small pieces ----------
 const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
-const NAV = { schedule: ['Schedule', '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'], jobs: ['Jobs', '<path d="M4 21V8l8-5 8 5v13zM10 21v-6h4v6"/>'], tickets: ['Tickets', '<rect x="4" y="4" width="16" height="17" rx="3"/><path d="M9 3h6v3H9zM8 12l2 2 5-5M8 17h8"/>'], bids: ['Bids', '<rect x="5" y="3" width="14" height="18" rx="3"/><path d="M9 7h6M9 12h.01M15 12h.01M9 16h.01M15 16h.01"/>'], invoices: ['Invoices', '<path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6M9 12h6"/>'], more: ['More', '<path d="M5 12h.01M12 12h.01M19 12h.01"/>'] };
+const NAV = { schedule: ['Schedule', '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'], jobs: ['Jobs', '<path d="M4 21V8l8-5 8 5v13zM10 21v-6h4v6"/>'], tickets: ['Tickets', '<rect x="4" y="4" width="16" height="17" rx="3"/><path d="M9 3h6v3H9zM8 12l2 2 5-5M8 17h8"/>'], crew: ['Crew', '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-4 3-6 6.500-6s5.900 2 6.500 6M16 4.800a3.500 3.500 0 010 6.400M18 14.500c2 .8 3.200 2.700 3.500 5.500"/>'], bids: ['Bids', '<rect x="5" y="3" width="14" height="18" rx="3"/><path d="M9 7h6M9 12h.01M15 12h.01M9 16h.01M15 16h.01"/>'], invoices: ['Invoices', '<path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6M9 12h6"/>'], more: ['More', '<path d="M5 12h.01M12 12h.01M19 12h.01"/>'] };
 const TICK = svg('<path d="M5 12.5l4.5 4.5L19 7.5"/>');
 const BUCKET = `<svg viewBox="0 0 320 170" role="img" aria-label="A bucket of suds with a sponge beside it"><path d="M0 170V138h320v32z" fill="#ffd42e"/><path d="M70 62C76-2 184-2 190 62" fill="none" stroke="#8f9cd8" stroke-width="7"/><path d="M58 58h144l-18 92H76z" fill="#1b3fd6"/><path d="M150 58h52l-18 92h-46z" fill="#1431ab"/><g fill="#e8edff" stroke="#b9c5f7" stroke-width="2"><circle cx="78" cy="54" r="18"/><circle cx="108" cy="44" r="23"/><circle cx="144" cy="46" r="21"/><circle cx="176" cy="54" r="17"/><circle cx="214" cy="26" r="9"/><circle cx="236" cy="48" r="5"/></g><path d="M58 60h144l-3 14H61z" fill="#4666ef"/><rect x="222" y="112" width="78" height="38" rx="8" fill="#f5b800"/><rect x="222" y="104" width="78" height="22" rx="8" fill="#ffe272"/><g fill="#e0a500"><circle cx="238" cy="138" r="3"/><circle cx="262" cy="134" r="4"/><circle cx="284" cy="140" r="3"/></g></svg>`;
 const field = (k, label, o = {}) => { const v = o.v ?? S.sheet.d[k] ?? ''; return `<label${o.cls ? ` class="${o.cls}"` : ''}>${label}${o.area ? `<textarea id="i-${k}" data-k="${k}" placeholder="${esc(o.ph)}">${esc(v)}</textarea>` : o.opts ? `<select id="i-${k}" data-k="${k}">${o.opts.map(([a, b]) => `<option value="${esc(a)}"${String(a) === String(v) ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select>` : `<input id="i-${k}" data-k="${k}" type="${o.type || 'text'}" value="${esc(v)}" placeholder="${esc(o.ph)}"${o.num ? ' inputmode="decimal"' : ''} autocomplete="off">`}</label>`; };
@@ -134,7 +134,7 @@ function draw() {
   const note = S.error === 'lost' ? '<p class="warn">The connection to your account was lost. Close and reopen Shinebook before making changes.</p>' : S.late ? `<p class="warn">${window.SHINE ? 'You’re offline. Changes are kept on this device and sync when you’re back online.' : 'Showing the last copy on this device. It may be out of date.'}</p>` : '';
   if (S.tab === 'jobs' && m.dataset.key === key) { $('#jobs').innerHTML = note + jobsList(); return; }
   m.dataset.key = key;
-  m.innerHTML = { schedule, jobs, tickets, bids, invoices, more }[S.tab](note);
+  m.innerHTML = { schedule, jobs, tickets, crew: party, bids, invoices, more }[S.tab](note);
 }
 const head = (title, right = '', below = '') => `<header class="top"><div class="row between nowrap"><h1>${title}</h1>${right}</div>${below}</header>`;
 
@@ -142,6 +142,7 @@ const head = (title, right = '', below = '') => `<header class="top"><div class=
 function attention() {
   const now = L.today(), t = new Date(), mins = t.getHours() * 60 + t.getMinutes(), out = [];
   for (const v of L.visitsOn(list('jobs'), D.visits, now)) if (v.job.time && !v.rec.status && !L.entries(v.rec).length) { const [h, m] = v.job.time.split(':'); const late = mins - (+h * 60 + +m); if (late > (L.num(v.job.late) || 15)) out.push(['visit', v.id, v.job.name, `Not started, due at ${clock(v.job.time)}`]); }
+  for (const p of people()) if (said(C.presence[p.id]) === 'help') out.unshift(['login', p.id, `${p.name} needs help`, `Sent at ${clock(hm(C.presence[p.id].sayAt))}`]);
   for (const [id, r] of Object.entries(D.visits)) if (r.date >= L.add(now, -7) && D.jobs[r.jobId]) for (const e of L.entries(r)) if (!e.stop && Date.now() - new Date(e.start) > 12 * 36e5) out.push(['visit', id, D.jobs[r.jobId].name, `${e.who || 'A'}${e.who ? '’s' : ''} timer has run for ${hrs((Date.now() - new Date(e.start)) / 36e5)}. Was it left on?`]);
   for (const b of list('bids')) if (['sent', 'draft', undefined].includes(b.status) && b.followUp && b.followUp <= now) out.push(['bid', b.id, b.name || 'Untitled bid', b.status === 'sent' ? `Follow up on this bid, sent ${b.sent ? nice(b.sent) : 'earlier'}` : 'Follow up on this bid before you send it']);
   for (const i of list('invoices')) if (!i.paid && i.due < now) out.push(['invoice', i.id, i.name, `Invoice ${i.number} is ${L.gap(i.due, now)} days late, ${money(invTotal(i).total)}`]);
@@ -267,7 +268,7 @@ function more(note) {
   const ins = list('inspections').sort((a, z) => z.date.localeCompare(a.date)).slice(0, 20), live = list('jobs').some(j => j.status === 'active');
   const web = window.SHINE;
   return head('More') + `<div class="wrap">${note}
-  <section style="display:grid;gap:12px"><h2>Your data</h2><ul class="list">${[...(web ? [['devices', 'Devices and pairing code', 'Add another iPhone or iPad, or remove one']] : []), ['import', 'Import jobs', web ? 'PDF, spreadsheet or pasted list' : 'PDF, spreadsheet, pasted list or screenshots'], ['crew', 'Crew', 'Names, phone numbers and wages'], ...(web ? [['logins', 'Crew logins', 'Let your crew see their own jobs and run their timer']] : []), ['times', 'Timesheets', 'Hours and pay by week'], ['settings', 'Business details', 'Logo, tax, payment terms and check-in options'], ['proposal', 'Proposal wording', 'Cover letter, terms and pages to attach'], ['csv', 'Export jobs to a spreadsheet', 'CSV file of every job'], ['invcsv', 'Export invoices to a spreadsheet', 'CSV file for QuickBooks or your accountant'], ['backup', 'Save a full backup', 'Everything, in one file'], ['restore', 'Restore from a backup', 'Adds back records from a backup file']].map(([a, t, s]) => `<li>${`<button type="button" class="item" data-a="${a}"><span class="grow"><strong>${t}</strong><small>${s}</small></span></button>`}</li>`).join('')}</ul></section>
+  <section style="display:grid;gap:12px"><h2>Your data</h2><ul class="list">${[...(web ? [['devices', 'Devices and pairing code', 'Add another iPhone or iPad, or remove one']] : []), ['import', 'Import jobs', web ? 'PDF, spreadsheet or pasted list' : 'PDF, spreadsheet, pasted list or screenshots'],  ['times', 'Timesheets', 'Hours and pay by week'], ['settings', 'Business details', 'Logo, tax, payment terms and check-in options'], ['proposal', 'Proposal wording', 'Cover letter, terms and pages to attach'], ['csv', 'Export jobs to a spreadsheet', 'CSV file of every job'], ['invcsv', 'Export invoices to a spreadsheet', 'CSV file for QuickBooks or your accountant'], ['backup', 'Save a full backup', 'Everything, in one file'], ['restore', 'Restore from a backup', 'Adds back records from a backup file']].map(([a, t, s]) => `<li>${`<button type="button" class="item" data-a="${a}"><span class="grow"><strong>${t}</strong><small>${s}</small></span></button>`}</li>`).join('')}</ul></section>
   <section style="display:grid;gap:12px"><div class="row between"><h2>Inspections</h2>${live ? btn('new-insp', 'Inspect a site') : ''}</div>${ins.length ? `<ul class="list">${ins.map(i => `<li><button type="button" class="item" data-a="insp" data-id="${esc(i.id)}"><span class="grow"><strong>${esc(D.jobs[i.jobId]?.name || i.name)}</strong><small>${esc(full(i.date))}</small></span><span class="end">${score(i)}</span></button></li>`).join('')}</ul>${trend(list('inspections'))}` : '<p class="mute">Score a site against its task list and keep the record with the job.</p>'}</section>
   <p class="mute">${web ? 'Your jobs sync to every device paired with this book. Without a signal, changes are kept here and sync later.' : 'Everything is saved to your Claude account and appears on any device where you open Shinebook signed in to it.'}</p></div>`;
 }
@@ -424,44 +425,55 @@ const SHEETS = {
   import: importSheet,
 };
 // ---------- crew logins, owner side ----------
+const rolePick = (at, x = '') => `<div class="roles">${[['helper', 'Address, schedule and checklist'], ['cleaner', 'Plus alarm codes, keys, plans and the crew'], ['lead', 'Plus customer contact and every active job']].map(([k, t]) => btn('role', `<strong>${L.ROLES[k].name}</strong><span>${t}</span>`, '', `data-v="${k}" aria-pressed="${at === k}" ${x}`)).join('')}</div>`;
+const inviteText = p => `${conf().biz ? `Join ${conf().biz} on Shinebook` : 'Join the crew on Shinebook'}, ${p.name}.\n1. Open ${location.origin + location.pathname} in Safari.\n2. Tap Share, then Add to Home Screen.\n3. Open Shinebook from its new icon, tap Enter a code and type ${NET.show(C.invites[p.id].code)}`;
+const savePerson = (id, ch) => put('settings', { id: 'crew', people: people().map(p => p.id === id ? { ...p, ...ch } : p) });
+async function sendInvite(id) { const code = NET.mint(); try { await NET.commit([[['/crewcodes', code], { book: NET.book, person: id }], [['invites', id], { code, made: new Date().toISOString() }], ...(C.invites[id]?.code ? [[['/crewcodes', C.invites[id].code], null]] : [])], true); return true; } catch (e) { if (e?.code === 'permission-denied') C.err = 'rules'; else toast('That didn’t work. Check your connection and try again.'); redrawLogin(); return false; } }
 // Prices and private notes sit inside job and visit records, so crew phones never read those.
 // This keeps a separate crew copy up to date, in books/…/sites, for the jobs each person is assigned to.
 const NET = window.SHINE?.net, KEEP = 35;
-const C = { invites: {}, staff: {}, sites: {}, crew: {}, work: {}, live: {}, stop: {}, pins: {}, opens: {}, deep: false, err: '', pinErr: false };
+const C = { invites: {}, staff: {}, sites: {}, crew: {}, work: {}, live: {}, stop: {}, pins: {}, opens: {}, presence: {}, parts: {}, deep: false, err: '', pinErr: false, partyErr: false };
 const pinned = j => !C.pinErr && L.goodPin(j.pin);
 const crewOpt = () => ({ alarm: 'yes', contact: 'yes', ...D.settings.crewapp });
+const BARE = { alarm: 'no', entry: 'no', contact: 'no', files: 'no' };
+// Older crew entries have no role yet: they keep what the shared settings allowed.
+const canOf = p => p.can || ['entry', 'files', 'team', ...(crewOpt().alarm === 'no' ? [] : ['alarm']), ...(crewOpt().contact === 'no' ? [] : ['contact'])];
+const roleName = p => L.ROLES[L.roleOf(canOf(p), p.see)]?.name || 'Custom';
 const jobsFor = p => list('jobs').filter(j => j.status === 'active' && (p.see === 'all' || L.assigned(j, p.name)));
-const redrawLogin = () => { if (['login', 'logins', 'pins'].includes(S.sheet?.kind) && !$('#sheet').querySelector('input:focus')) drawSheet(); };
+const redrawLogin = () => { if (S.tab === 'crew' && !S.sheet && S.ready) draw(); if (['login', 'pins', 'invite'].includes(S.sheet?.kind) && !$('#sheet').querySelector('input:focus')) drawSheet(); };
 function watchCrew() {
-  if (!NET || !NET.book || S.me) return; for (const k in C.stop) C.stop[k](); C.stop = {}; C.err = ''; C.pinErr = false; C.deep = false; C.live = {}; C.work = {};
+  if (!NET || !NET.book || S.me) return; for (const k in C.stop) C.stop[k](); C.stop = {}; C.err = ''; C.pinErr = C.partyErr = false; C.deep = false; C.live = {}; C.work = {}; C.parts = {}; C.presence = {};
   const fail = e => { C.err = e?.code === 'permission-denied' ? 'rules' : 'net'; redrawLogin(); };
   const top = (k, no = fail) => { C.stop[k] = NET.watch([k], (m, cached) => { C[k] = m; C.live[k] = !cached; if (k === 'invites' && !C.deep && Object.keys(m).length) { C.deep = true; top('sites'); top('crew'); } if (k === 'sites') watchWork(); redrawLogin(); syncSoon(); }, no); };
   // Older security rules don't know about PINs. Logins without PINs keep working until the new rules are published.
   const noPin = () => { C.pinErr = true; redrawLogin(); syncSoon(); };
   top('invites'); top('staff'); top('pins', noPin); top('opens', noPin);
+  C.stop.presence = NET.watch(['presence'], (m, cached) => { const first = !C.live.presence; C.presence = m; C.live.presence = !cached; redrawLogin(); if (S.tab === 'schedule' && !S.sheet && S.ready) draw(); if (first) syncSoon(); }, () => { C.partyErr = true; redrawLogin(); syncSoon(); });
 }
 function watchWork() {
-  for (const id in C.work) if (!C.sites[id]) { C.stop['w:' + id]?.(); delete C.stop['w:' + id]; delete C.work[id]; }
-  for (const id in C.sites) if (!C.work[id]) { const w = C.work[id] = { m: {}, live: false }; C.stop['w:' + id] = NET.watch(['sites', id, 'work'], (m, cached) => { w.m = m; w.live = !cached; syncSoon(); }, () => {}, L.add(L.today(), -KEEP)); }
+  for (const id in C.work) if (!C.sites[id]) { C.stop['w:' + id]?.(); delete C.stop['w:' + id]; delete C.work[id]; C.stop['p:' + id]?.(); delete C.stop['p:' + id]; delete C.parts[id]; }
+  for (const id in C.sites) if (!C.work[id]) { const w = C.work[id] = { m: {}, live: false }; C.stop['w:' + id] = NET.watch(['sites', id, 'work'], (m, cached) => { w.m = m; w.live = !cached; syncSoon(); }, () => {}, L.add(L.today(), -KEEP)); if (!C.partyErr) { const p = C.parts[id] = { m: {}, live: false }; C.stop['p:' + id] = NET.watch(['sites', id, 'parts'], (m, cached) => { p.m = m; p.live = !cached; syncSoon(); }); } }
 }
 let syncT, syncing = false;
 const syncSoon = () => { if (!C.deep) return; clearTimeout(syncT); syncT = setTimeout(syncCrew, 800); };
-const offOps = pid => [...Object.keys(C.opens).filter(k => k.startsWith(pid + '_')).map(k => [['opens', k], null]), [['invites', pid], null], [['crew', pid], null], ...(C.invites[pid]?.code ? [[['/crewcodes', C.invites[pid].code], null]] : []), ...Object.entries(C.staff).filter(([, s]) => s.person === pid).map(([u]) => [['staff', u], null])];
+const offOps = pid => [...(C.presence[pid] ? [[['presence', pid], null]] : []), ...Object.keys(C.opens).filter(k => k.startsWith(pid + '_')).map(k => [['opens', k], null]), [['invites', pid], null], [['crew', pid], null], ...(C.invites[pid]?.code ? [[['/crewcodes', C.invites[pid].code], null]] : []), ...Object.entries(C.staff).filter(([, s]) => s.person === pid).map(([u]) => [['staff', u], null])];
 async function syncCrew() {
   clearTimeout(syncT); if (syncing) return syncSoon();
   // Only copy from what the server has confirmed, never from an old copy on this device.
+  if (!C.partyErr && !C.live.presence) return;
   if (!C.pinErr && !(C.live.pins && C.live.opens)) return;
   if (!C.deep || C.err || !['invites', 'staff', 'sites', 'crew'].every(k => C.live[k]) || !['jobs', 'visits', 'settings'].every(k => S.live?.[k])) return;
   const ops = [], P = people(), c = conf(), opt = crewOpt(), want = {}, since = L.add(L.today(), -KEEP), clean = x => JSON.parse(JSON.stringify(x)), locks = list('jobs').filter(j => j.status === 'active' && pinned(j)), last = [];
   for (const pid of new Set([...Object.keys(C.invites), ...Object.keys(C.crew)])) {
     const p = P.find(x => x.id === pid); if (!p || !C.invites[pid]) { ops.push(...offOps(pid)); continue; }
     const mine = jobsFor(p), J = [...new Set([...mine, ...locks])]; for (const j of J) want[j.id] = j;
-    const o = clean({ name: p.name, biz: c.biz, phone: c.phone, gps: c.gps, radius: L.num(c.radius) || 200, jobs: J.map(j => j.id).sort(), list: J.map(j => L.crewLine(j, mine.includes(j), pinned(j))).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)) }); if (!L.same(o, C.crew[pid])) ops.push([['crew', pid], o]);
+    const o = clean({ name: p.name, biz: c.biz, phone: c.phone, gps: c.gps, radius: L.num(c.radius) || 200, jobs: J.map(j => j.id).sort(), can: [...canOf(p)].sort(), ...(canOf(p).includes('team') ? { team: P.filter(x => C.invites[x.id]).map(x => ({ id: x.id, name: x.name, tint: tint(x) })) } : {}), list: J.map(j => L.crewLine(j, mine.includes(j), pinned(j))).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)) }); if (!L.same(o, C.crew[pid])) ops.push([['crew', pid], o]);
   }
-  for (const id in want) { const o = clean(L.crewJob(want[id], opt)); if (!L.same(o, C.sites[id])) ops.unshift([['sites', id], o]); }
+  for (const id in want) { const o = clean(L.crewJob(want[id], C.partyErr ? opt : BARE)); if (!L.same(o, C.sites[id])) ops.unshift([['sites', id], o]);
+    if (!C.partyErr && C.parts[id]?.live) { const q = clean(L.crewParts(want[id])), m = C.parts[id].m; for (const k in q) if (!L.same(q[k], m[k])) ops.push([['sites', id, 'parts', k], q[k]]); for (const k in m) if (!q[k]) ops.push([['sites', id, 'parts', k], null]); } }
   // PINs go up before the job is listed to anyone, and come off only after it is taken off the lists.
   if (!C.pinErr) { for (const j of locks) if (C.pins[j.id]?.pin !== j.pin) ops.unshift([['pins', j.id], { pin: j.pin }]); for (const id in C.pins) if (!locks.some(j => j.id === id)) last.push([['pins', id], null], ...Object.keys(C.opens).filter(k => C.opens[k].job === id).map(k => [['opens', k], null])); }
-  for (const id in C.sites) if (!want[id]) { ops.push([['sites', id], null]); for (const [v, r] of Object.entries(D.visits)) if (r.jobId === id && r.date >= since) ops.push([['sites', id, 'work', v], null]); }
+  for (const id in C.sites) if (!want[id]) { ops.push([['sites', id], null], ...Object.keys(C.parts[id]?.m || {}).map(k => [['sites', id, 'parts', k], null])); for (const [v, r] of Object.entries(D.visits)) if (r.jobId === id && r.date >= since) ops.push([['sites', id, 'work', v], null]); }
   for (const id in want) { const w = C.work[id]; if (!w?.live) continue; const seen = new Set();
     for (const [v, r] of Object.entries(D.visits)) if (r.jobId === id && r.date >= since) { seen.add(v); const o = clean(L.crewVisit(r)); if (!L.same(o, w.m[v])) ops.push([['sites', id, 'work', v], o]); }
     for (const v in w.m) if (!seen.has(v)) ops.push([['sites', id, 'work', v], null]); }
@@ -476,42 +488,64 @@ async function foldCrew() {
     if (v.didTodos?.length) { const ids = v.didTodos, day = v.doneAt ? L.iso(new Date(v.doneAt)) : L.today(); if ((j.todos || []).some(t => ids.includes(t.id) && !t.done)) await put('jobs', { ...j, todos: j.todos.map(t => ids.includes(t.id) && !t.done ? { ...t, done: day } : t) }); await setVisit(id, { didTodos: undefined }); }
   }
 }
-const loginState = p => { const n = Object.values(C.staff).filter(s => s.person === p.id).length; return !C.invites[p.id] ? 'Off' : n ? `On, ${n} device${n > 1 ? 's' : ''}` : 'Waiting for them to sign in'; };
+const SAY = { ready: ['Ready', 'ok'], way: ['On my way', 'sun'], help: ['Needs help', 'red'] };
+const ms = t => t?.toMillis ? t.toMillis() : 0, said = x => x?.say && Date.now() - (Date.parse(x.sayAt) || 0) < 12 * 36e5 ? x.say : '';
+const ago = t => { const m = Math.max(0, Math.round((Date.now() - t) / 6e4)); return m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : `${Math.round(m / 1440)} days ago`; };
+const isOn = x => Date.now() - ms(x?.at) < 5 * 6e4;
+const face = (name, color, state) => `<span class="face" style="background:${esc(color)}">${esc(String(name || '?').trim().split(/\s+/).slice(0, 2).map(w => w[0] || '').join('').toUpperCase())}${state ? `<i class="${state}"></i>` : ''}</span>`;
+const timerOf = p => { for (const [id, r] of Object.entries(D.visits)) if (r.date >= L.add(L.today(), -2) && D.jobs[r.jobId]) for (const e of L.entries(r)) if (!e.stop && (e.pid === p.id || (!e.pid && e.who === p.name))) return { id, e, job: D.jobs[r.jobId] }; };
+// Where a crew member stands: working, online, away, invited, or not in the crew app.
+function standing(p) {
+  const w = timerOf(p), x = C.presence[p.id], dev = Object.values(C.staff).some(q => q.person === p.id);
+  if (w) return ['work', `At ${w.job.name}, ${hrs((Date.now() - new Date(w.e.start)) / 36e5)}`];
+  if (!C.invites[p.id]) return ['out', 'Not invited'];
+  if (!dev) return ['wait', 'Invited, not joined yet'];
+  return isOn(x) ? ['on', 'Online'] : ['away', ms(x?.at) ? `Last seen ${ago(ms(x.at))}` : 'Joined'];
+}
+function party(note) {
+  const P = people(), order = { work: 0, on: 1, away: 2, wait: 3, out: 4 }, X = P.map(p => ({ p, st: standing(p) })).sort((a, b) => order[a.st[0]] - order[b.st[0]]), inn = X.filter(x => x.st[0] !== 'out'), out = X.filter(x => x.st[0] === 'out'), live = X.filter(x => ['work', 'on'].includes(x.st[0])).length;
+  const card = ({ p, st }) => { const y = said(C.presence[p.id]); return `<li><button type="button" class="card ${st[0]}" data-a="login" data-id="${esc(p.id)}">${face(p.name, tint(p), st[0])}<strong>${esc(p.name)}</strong><small>${esc(st[1])}</small>${y ? `<span class="tag ${SAY[y][1]}">${SAY[y][0]}</span>` : ''}<em>${esc(roleName(p))}</em></button></li>`; };
+  const row = (a, t, x) => `<li><button type="button" class="item" data-a="${a}"><span class="grow"><strong>${t}</strong><small>${x}</small></span></button></li>`;
+  return head('Crew', NET ? btn('invite', 'Invite', 'sun') : btn('crew', 'Edit', 'sun'), NET && inn.length ? `<p style="margin-top:8px">${inn.length} in your crew, ${live} online now</p>` : '') + `<div class="wrap">${note}${C.err === 'rules' || (NET && (C.partyErr || C.pinErr)) ? RULES + `<div>${btn('lg-retry', 'Try again', 'go')}</div>` : C.err ? '<p class="warn">Your crew can’t be reached. Check your connection.</p>' : ''}
+  <ul class="party"><li><div class="card lead">${face(conf().biz || 'You', '#10163a', '')}<strong>${esc(conf().biz || 'You')}</strong><small>You run this crew</small><em>Leader</em></div></li>${inn.map(card).join('')}${NET ? `<li><button type="button" class="card add" data-a="invite"><span class="face">+</span><strong>Invite</strong><small>Add someone to the crew</small></button></li>` : ''}</ul>
+  ${out.length ? `<section><h2>Not invited</h2><ul class="list">${out.map(({ p }) => `<li><button type="button" class="item" data-a="${NET ? 'login' : 'crew'}" data-id="${esc(p.id)}"><span class="grow"><strong>${esc(p.name)}</strong><small>${jobsFor(p).length} active ${jobsFor(p).length === 1 ? 'job' : 'jobs'}</small></span></button></li>`).join('')}</ul></section>` : ''}
+  <section><h2>Crew settings</h2><ul class="list">${NET ? row('pins', 'Job PINs', 'Lock a job until your crew enter its PIN') : ''}${row('crew', 'Names, phones and wages', 'Edit your crew list')}${row('times', 'Timesheets', 'Hours and pay by week')}</ul></section></div>`;
+}
 const openedBy = j => Object.entries(C.opens).filter(([, o]) => o.job === j.id && o.pin === j.pin).map(([k]) => L.crewNames[k.slice(0, -(j.id.length + 1))]).filter(Boolean);
 const RULES = '<p class="warn"><strong>One step is left in Firebase.</strong> This needs the updated security rules. Open Firebase, go to Firestore Database, then Rules, replace everything there with the new rules and tap Publish. Then come back and tap Try again.</p>';
 Object.assign(SHEETS, {
-  logins() {
-    const P = people(), o = crewOpt(), yn = [['yes', 'Yes'], ['no', 'No']];
-    return ['Crew logins', `${C.err === 'rules' ? RULES + `<div>${btn('lg-retry', 'Try again', 'go')}</div>` : C.err ? '<p class="warn">Crew logins can’t be reached. Check your connection.</p>' : ''}
-    <p>Give each person their own code. On their phone they see only the jobs you assign to them. They can run their timer, tick tasks, add notes and photos, and mark visits done.</p>
-    <ul class="list"><li><button type="button" class="item" data-a="pins"><span class="grow"><strong>Job PINs</strong><small>Lock a job until your crew enter its PIN</small></span><span class="end">${list('jobs').filter(j => j.status === 'active' && j.pin).length || 'None'}</span></button></li></ul>
-    ${P.length ? `<ul class="list">${P.map(p => `<li><button type="button" class="item" data-a="login" data-id="${esc(p.id)}"><span class="grow"><strong>${esc(p.name)}</strong><small>${jobsFor(p).length} active ${jobsFor(p).length === 1 ? 'job' : 'jobs'}</small></span><span class="end">${C.invites[p.id] ? `<span class="tag ok">${esc(loginState(p))}</span>` : 'Off'}</span></button></li>`).join('')}</ul>` : '<p class="mute">Add your crew first. Then you can give each person a login.</p>'}
-    <div>${btn('crew', P.length ? 'Edit crew names' : 'Add your crew', P.length ? '' : 'go')}</div>
-    <section class="time"><h3>What crew can see</h3><div class="two"><label>Alarm codes<select id="co-alarm">${yn.map(([k, n]) => `<option value="${k}"${o.alarm === k ? ' selected' : ''}>${n}</option>`).join('')}</select></label><label>Customer’s name and phone<select id="co-contact">${yn.map(([k, n]) => `<option value="${k}"${o.contact === k ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div><small>They always see the address, schedule, tasks, keys and entry, and Notes for the crew. They never get prices, wages, bids, invoices, inspections, private notes or your own visit notes.</small></section>`];
+  invite(d) {
+    const free = people().filter(p => !C.invites[p.id]);
+    return ['Invite to the crew', `${C.err === 'rules' || C.partyErr ? RULES : ''}${free.length ? `<section><h3>From your crew list</h3><div class="chips">${free.map(p => btn('inv-old', esc(p.name), '', `data-id="${esc(p.id)}" ${C.err || C.partyErr ? 'disabled' : ''}`)).join('')}</div></section><h3>Or someone new</h3>` : ''}
+    ${field('name', 'Name')}${field('phone', 'Phone (optional)', { type: 'tel' })}
+    <section><h3>What they can see</h3>${rolePick(d.role)}</section><small>You can change this at any time, or kick them.</small>`, btn('inv-new', 'Invite', 'go', C.err || C.partyErr ? 'disabled' : '')];
   },
   pins() {
     const J = list('jobs').filter(j => j.status === 'active').sort((a, b) => a.name.localeCompare(b.name)), n = J.filter(j => j.pin).length;
     return ['Job PINs', `${C.err === 'rules' || C.pinErr ? RULES + `<div>${btn('lg-retry', 'Try again', 'go')}</div>` : ''}
     <p>A job with a PIN shows on every crew member’s Jobs tab by name only. It opens once they enter its PIN, even if they aren’t assigned to it. Jobs without a PIN show only to the people assigned.</p>
     ${J.length ? `<div class="row">${n < J.length ? btn('pin-fill', n ? 'Give the rest a PIN' : 'Give every job a PIN', 'go', C.pinErr || C.err ? 'disabled' : '') : ''}${n ? btn('pin-copy', 'Copy the list') : ''}</div>
-    <ul class="list pins">${J.map(j => { const o = openedBy(j); return `<li><span class="grow"><strong>${esc(j.name)}</strong><small>${j.pin ? (o.length ? `Opened by ${esc(o.join(', '))}` : 'Not opened yet') : 'No PIN'}</small></span><input id="pin-${esc(j.id)}" data-pin="${esc(j.id)}" inputmode="numeric" maxlength="8" value="${esc(j.pin)}" placeholder="None" aria-label="PIN for ${esc(j.name)}" autocomplete="off"${C.pinErr || C.err ? ' disabled' : ''}></li>`; }).join('')}</ul><small>Use 4 to 8 digits. Clear the box to remove a PIN. If you change one, everybody has to enter the new one. After five entries there is a five minute wait.</small>` : '<p class="mute">Add a job first.</p>'}`, btn('logins', 'Crew logins')];
+    <ul class="list pins">${J.map(j => { const o = openedBy(j); return `<li><span class="grow"><strong>${esc(j.name)}</strong><small>${j.pin ? (o.length ? `Opened by ${esc(o.join(', '))}` : 'Not opened yet') : 'No PIN'}</small></span><input id="pin-${esc(j.id)}" data-pin="${esc(j.id)}" inputmode="numeric" maxlength="8" value="${esc(j.pin)}" placeholder="None" aria-label="PIN for ${esc(j.name)}" autocomplete="off"${C.pinErr || C.err ? ' disabled' : ''}></li>`; }).join('')}</ul><small>Use 4 to 8 digits. Clear the box to remove a PIN. If you change one, everybody has to enter the new one. After five entries there is a five minute wait.</small>` : '<p class="mute">Add a job first.</p>'}`, btn('logins', 'Crew')];
   },
   login(d) {
-    const p = people().find(x => x.id === d.id); if (!p) return ['Crew login', '<p>This person is no longer in your crew.</p>'];
-    const inv = C.invites[p.id], J = jobsFor(p).sort((a, b) => a.name.localeCompare(b.name)), dev = Object.values(C.staff).filter(s => s.person === p.id), url = location.origin + location.pathname, code = inv && NET.show(inv.code);
-    const text = inv && `Your Shinebook login. 1. Open ${url} in Safari. 2. Tap Share, then Add to Home Screen. 3. Open Shinebook from its new icon, tap Enter a code and type ${code}`;
-    return [p.name, `${C.err === 'rules' ? RULES + `<div>${btn('lg-retry', 'Try again', 'go')}</div>` : ''}
-    ${inv ? `<section style="display:grid;gap:12px"><h3>${esc(p.name)}’s code</h3><div class="qr">${NET.qr(inv.code)}</div><p class="code">${code}</p><div class="row">${p.phone ? linkBtn(`sms:${p.phone.replace(/[^0-9+]/g, '')}?&body=${encodeURIComponent(text)}`, 'Text it to them') : ''}${btn('lg-copy', 'Copy instructions')}</div><small>On their phone they add Shinebook to the Home Screen, open it from there and tap Enter a code. This code only opens ${esc(p.name)}’s jobs.</small></section>
-    <section><h3>Signed in</h3>${dev.length ? `<ul class="plain">${dev.map(s => `<li>${esc(s.name)}, since ${esc(new Date(s.joined).toLocaleDateString())}</li>`).join('')}</ul>` : '<p class="mute">Not yet.</p>'}</section>` : `<p>${esc(p.name)} has no login yet.</p><div>${btn('lg-on', 'Turn on login', 'go', C.err ? 'disabled' : '')}</div>`}
-    <label>Which jobs they see<select id="lg-see"><option value="mine">Only jobs they are assigned to</option><option value="all"${p.see === 'all' ? ' selected' : ''}>All active jobs</option></select></label>
-    <section><h3>${J.length} active ${J.length === 1 ? 'job' : 'jobs'}</h3>${J.length ? `<ul class="plain">${J.map(j => `<li>${esc(j.name)}</li>`).join('')}</ul>` : `<p class="mute">No jobs yet. Open a job, tap Edit, then Schedule, and tap ${esc(p.name)} under Crew.</p>`}</section>
-    ${inv ? `<div>${btn('lg-off', d.sure ? 'Tap again to turn it off' : 'Turn off login', 'bad')}</div><small>Turning it off signs out every device ${esc(p.name)} uses and ends the code. If a phone is lost, turn the login off and on again for a new code.</small>` : ''}`, btn('logins', 'All crew')];
+    const p = people().find(x => x.id === d.id); if (!p) return ['Crew', '<p>This person is no longer in your crew.</p>'];
+    const inv = C.invites[p.id], J = jobsFor(p).sort((a, b) => a.name.localeCompare(b.name)), dev = Object.values(C.staff).filter(s => s.person === p.id), code = inv && NET.show(inv.code), st = standing(p), y = said(C.presence[p.id]), w = timerOf(p), can = canOf(p), lock = C.partyErr || C.err ? 'disabled' : '';
+    const card = inv && `<div class="qr">${NET.qr(inv.code)}</div><p class="code">${code}</p><div class="row">${navigator.share ? btn('lg-share', 'Send invite', 'go') : ''}${p.phone ? linkBtn(`sms:${p.phone.replace(/[^0-9+]/g, '')}?&body=${encodeURIComponent(inviteText(p))}`, 'Text it') : ''}${btn('lg-copy', 'Copy invite')}${btn('lg-new', 'New code')}</div><small>They add Shinebook to their Home Screen, open it from there and enter this code. Anyone with the code joins as ${esc(p.name)}.</small>`;
+    return [p.name, `${C.err === 'rules' || C.partyErr ? RULES + `<div>${btn('lg-retry', 'Try again', 'go')}</div>` : ''}
+    <div class="who">${face(p.name, tint(p), st[0])}<div><strong>${esc(st[1])}</strong><small>${esc(roleName(p))}${dev.length ? `, on ${esc(dev.map(s => s.name).join(' and '))}` : ''}</small>${y ? `<span class="tag ${SAY[y][1]}">${SAY[y][0]}</span>` : ''}</div></div>
+    <div class="row">${w ? btn('visit', 'See their visit', '', `data-id="${esc(w.id)}"`) : ''}${p.phone ? linkBtn('tel:' + p.phone.replace(/[^0-9+]/g, ''), 'Call') + linkBtn('sms:' + p.phone.replace(/[^0-9+]/g, ''), 'Text') : ''}${y ? btn('lg-clear', 'Clear status') : ''}</div>
+    ${!inv ? `<div>${btn('lg-on', 'Invite to the crew', 'go', lock)}</div>` : dev.length ? `<details><summary>Invite code</summary><div style="display:grid;gap:12px">${card}</div></details>` : `<section style="display:grid;gap:12px"><h3>${esc(p.name)}’s invite</h3>${card}</section>`}
+    <section><h3>What ${esc(p.name)} can see</h3>${rolePick(L.roleOf(can, p.see), lock)}
+      ${[['alarm', 'Alarm codes'], ['entry', 'Keys and entry'], ['files', 'Floor plans and files'], ['contact', 'Customer’s name and phone'], ['team', 'The rest of the crew, and who is online'], ['all', 'All active jobs, not only their own']].map(([k, n]) => `<label class="tick"><input type="checkbox" id="can-${k}" data-can="${k}"${(k === 'all' ? p.see === 'all' : can.includes(k)) ? ' checked' : ''} ${lock}><span>${n}</span></label>`).join('')}
+      <small>Everyone sees the address, schedule, checklist, Notes for the crew and work done on jobs they can open. Nobody but you sees prices, wages, bids, invoices or private notes.</small></section>
+    <details><summary>${J.length} active ${J.length === 1 ? 'job' : 'jobs'}</summary>${J.length ? `<ul class="plain">${J.map(j => `<li>${esc(j.name)}${j.pin ? ' <span class="tag">PIN</span>' : ''}</li>`).join('')}</ul>` : `<p class="mute">Open a job, tap Edit, then Schedule, and tap ${esc(p.name)} under Crew.</p>`}</details>
+    ${inv ? `<section class="time">${btn('lg-off', d.sure ? (dev.length ? `Tap again to kick ${esc(p.name)}` : 'Tap again to cancel') : dev.length ? 'Kick from the crew' : 'Cancel invite', 'bad')}<small>${dev.length ? `This signs ${esc(p.name)} out, ends their code and stops their timer. Their past hours stay, and you can invite them again.` : 'The code stops working.'}</small></section>` : ''}`];
   },
 });
 
 // ---------- crew side: a small app of its own, fed only by the crew copy ----------
 const mineIn = v => Object.entries(v.rec.clock?.[S.me.id] || {}).map(([id, e]) => ({ ...e, id })), myRun = v => mineIn(v).find(e => !e.stop);
-const CREWNAV = { schedule: NAV.schedule, jobs: NAV.jobs, hours: ['My hours', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'], more: NAV.more };
+const CREWNAV = { schedule: NAV.schedule, jobs: NAV.jobs, crew: NAV.crew, hours: ['My hours', '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'], more: NAV.more };
 const crewLines = () => S.me.list || S.me.jobs.map(id => ({ id, name: D.jobs[id]?.name || '', mine: true }));
 const lineOf = id => crewLines().find(x => x.id === id), shut = id => !!lineOf(id)?.lock && !NET.opened(id, lineOf(id).lock);
 // Jobs on this person's schedule. A locked one keeps its place there, but only its name and time are known.
@@ -522,34 +556,52 @@ function startCrew(id) {
   const redraw = () => { S.ready = S.me.ok && S.me.jobs.every(j => got.has(j)); if (!['c-pin', 'c-q'].includes(document.activeElement?.id)) draw(); if (['c-visit', 'c-hours'].includes(S.sheet?.kind) && !$('#sheet').querySelector('textarea:focus')) drawSheet(); };
   S.watchJobs = () => attach();
   const drop = j => { open1[j]?.forEach(f => f()); delete open1[j]; delete D.jobs[j]; for (const v in D.visits) if (D.visits[v].jobId === j) delete D.visits[v]; };
-  NET.watch(['crew', id], (m, cached) => {
+  // A role change can slip past while the other feeds are still opening, so this one is opened afresh whenever something is refused, on return to the app, and now and then.
+  let meStop, meT; const again = (wait = 1200) => { clearTimeout(meT); meT = setTimeout(listenMe, wait); };
+  function listenMe() { meStop?.(); meStop = NET.watch(['crew', id], onMe, async () => { if (await NET.check()) { S.error = 'lost'; draw(); } }); }
+  const onMe = (m, cached) => {
     if (!cached) { clearTimeout(timer); S.late = false; } else if (S.ready && !navigator.onLine) S.late = true;
-    if (!m) return draw(); S.me = { ...S.me, ...m, ok: true };
+    if (!m) return draw(); const could = JSON.stringify(S.me.can || []); S.me = { ...S.me, team: undefined, ...m, ok: true };
+    if (could !== JSON.stringify(m.can || [])) { for (const j in open1) { drop(j); got.delete(j); } watchTeam(); }
     for (const j in open1) if (!m.jobs.includes(j) || shut(j)) { drop(j); got.delete(j); }
     attach();
-  }, async () => { if (await NET.check()) { S.error = 'lost'; draw(); } });
+  };
+  // Teammates and their status, for roles that may see them; everyone gets their own.
+  let teamStop = []; function watchTeam() { teamStop.forEach(f => f()); S.pres = {}; const see = (S.me.can || []).includes('team'); teamStop = [see ? NET.watch(['presence'], m => { S.pres = m; redraw(); }, () => { S.pres = {}; redraw(); again(); }) : NET.watch(['presence', id], x => { S.pres = { [id]: x }; redraw(); })]; }
+  listenMe(); watchTeam(); setTimeout(beat, 1500); setInterval(() => { if (!document.hidden) { beat(); again(0); } }, 120000);
   function attach() {
     for (const j of S.me.jobs) if (shut(j)) got.add(j); else if (!open1[j]) {
-      got.delete(j); const lost = () => { NET.check(); NET.mark(j, ''); drop(j); got.add(j); redraw(); };
-      open1[j] = [NET.watch(['sites', j], s => { if (s) D.jobs[j] = { ...s, id: j }; else delete D.jobs[j]; got.add(j); redraw(); }, lost),
+      got.delete(j); const lost = () => { NET.check(); again(); NET.mark(j, ''); drop(j); got.add(j); redraw(); };
+      const bits = {}; let base = null; const build = () => { if (base) D.jobs[j] = { ...base, ...Object.assign({}, ...Object.values(bits)), id: j }; else delete D.jobs[j]; };
+      open1[j] = [NET.watch(['sites', j], s => { base = s; build(); got.add(j); redraw(); }, lost), ...(S.me.can || []).filter(k => k in BARE).map(k => NET.watch(['sites', j, 'parts', k], x => { if (x) bits[k] = x; else delete bits[k]; build(); redraw(); }, () => { delete bits[k]; build(); redraw(); again(); })),
         NET.watch(['sites', j, 'work'], w => { for (const v in D.visits) if (D.visits[v].jobId === j && !w[v]) delete D.visits[v]; for (const v in w) D.visits[v] = { ...w[v], id: v }; redraw(); }, lost, L.add(L.today(), -KEEP))];
     }
     redraw();
   }
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) NET.check(); });
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) { NET.check(); beat(); again(0); } });
+}
+// Tell the crew this phone is open. Only whether they are online and working is shared, never a place.
+const beat = (ch = {}) => navigator.onLine && S.me?.ok ? NET.commit([[['presence', S.me.id], { at: NET.now(), working: Object.keys(D.visits).some(id => D.jobs[D.visits[id].jobId] && myRun(findVisit(id))), ...ch }, 1]], true).then(() => true, () => false) : Promise.resolve(false);
+function crewParty(note) {
+  const mine = said(S.pres?.[S.me.id]), T = (S.me.team || []).filter(p => p.id !== S.me.id).map(p => { const x = S.pres?.[p.id]; return { p, x, st: isOn(x) ? (x.working ? ['work', 'Working'] : ['on', 'Online']) : ['away', ms(x?.at) ? `Last seen ${ago(ms(x.at))}` : 'Not seen yet'] }; }), color = S.me.team?.find(p => p.id === S.me.id)?.tint || COLORS[0], run = Object.keys(D.visits).map(findVisit).find(v => v.job && myRun(v));
+  return head('Crew', '', S.me.biz ? `<p style="margin-top:8px">${esc(S.me.biz)}</p>` : '') + `<div class="wrap">${note}<ul class="party"><li><div class="card ${run ? 'work' : 'on'}">${face(S.me.name, color, run ? 'work' : 'on')}<strong>${esc(S.me.name)}</strong><small>${run ? 'Working' : 'Online'}</small>${mine ? `<span class="tag ${SAY[mine][1]}">${SAY[mine][0]}</span>` : ''}<em>You</em></div></li>
+  ${T.map(({ p, x, st }) => { const y = said(x); return `<li><div class="card ${st[0]}">${face(p.name, p.tint, st[0])}<strong>${esc(p.name)}</strong><small>${esc(st[1])}</small>${y ? `<span class="tag ${SAY[y][1]}">${SAY[y][0]}</span>` : ''}</div></li>`; }).join('')}</ul>
+  <section class="time"><h3>Your status</h3><div class="chips">${Object.entries({ ready: 'Ready', way: 'On my way', help: 'I need help' }).map(([k, n]) => btn('c-say', n, '', `data-v="${k}" aria-pressed="${mine === k}"`)).join('')}</div><small>The office${S.me.team ? ' and your crew' : ''} can see this. Tap it again to clear it. It clears by itself after 12 hours.</small></section>
+  ${S.me.phone ? `<div>${linkBtn('tel:' + S.me.phone.replace(/[^0-9+]/g, ''), 'Call the office')}</div>` : ''}</div>`;
 }
 // Both records are written together: the real visit, which this phone can't read, and the crew copy.
 async function crewSave(id, ch, msg) {
+  if (ch.clock) setTimeout(beat, 400);
   const job = id.slice(0, -11), data = { jobId: job, date: id.slice(-10), ...ch }; saving++;
   try { await NET.commit([[['visits', id], data, 1], [['sites', job, 'work', id], data, 1]]); if (msg) toast(msg); return true; }
   catch (e) { if (e?.code === 'permission-denied') NET.check(); toast(e?.code === 'permission-denied' ? 'That was not saved. This job may no longer be assigned to you.' : 'That was not saved. Check your connection and try again.'); return false; } finally { saving--; }
 }
 const crewClock = (e, ch) => ({ clock: { [S.me.id]: { [e]: ch } } });
 function crewDraw(m) {
-  if ($('#nav').dataset.t !== 'crew ' + S.tab) { $('#nav').dataset.t = 'crew ' + S.tab; $('#nav').className = 'four-up'; $('#nav').innerHTML = '<b>Shinebook</b>' + Object.entries(CREWNAV).map(([k, [n, p]]) => `<button type="button" data-a="tab" data-v="${k}"${S.tab === k ? ' aria-current="page"' : ''}>${svg(p)}${n}</button>`).join(''); }
+  if ($('#nav').dataset.t !== 'crew ' + S.tab) { $('#nav').dataset.t = 'crew ' + S.tab; $('#nav').className = 'five-up'; $('#nav').innerHTML = '<b>Shinebook</b>' + Object.entries(CREWNAV).map(([k, [n, p]]) => `<button type="button" data-a="tab" data-v="${k}"${S.tab === k ? ' aria-current="page"' : ''}>${svg(p)}${n}</button>`).join(''); }
   if (!S.ready && !S.error) return m.innerHTML = `<p class="load">${S.me.ok || !S.late ? 'Opening your jobs…' : 'Your jobs aren’t ready yet. Ask the office to open Shinebook on their device, and check your connection.'}</p>`;
   const note = S.error ? '<p class="warn">The connection was lost. Close and reopen Shinebook.</p>' : S.late || !navigator.onLine ? '<p class="warn">You’re offline. Your work is kept on this phone and sent when you’re back online.</p>' : '';
-  m.innerHTML = { schedule: crewDay, jobs: crewJobs, hours: crewHours, more: crewMore }[S.tab](note);
+  m.innerHTML = { schedule: crewDay, jobs: crewJobs, crew: crewParty, hours: crewHours, more: crewMore }[S.tab](note);
 }
 function crewDay(note) {
   const ws = L.weekStart(S.day), now = L.today(), J = mySites(), vs = L.visitsOn(J, D.visits, S.day), work = vs.filter(v => v.rec.status !== 'skipped');
@@ -581,7 +633,7 @@ function crewHours(note) {
   const ws = L.weekStart(L.today());
   return head('My hours') + `<div class="wrap">${note}${[0, 1, 2, 3].map(i => { const f = L.add(ws, -7 * i), r = myWeek(f); return `<section><div class="row between"><h3>${i ? esc(wkRange(f)) : 'This week'}</h3><strong>${r.hours.toFixed(2)} h</strong></div><div class="hours">${r.days.map((h, k) => `<span>${L.DAYS[k]}<b>${h ? h.toFixed(1) : '–'}</b></span>`).join('')}</div>${r.items.length ? `<ul class="plain">${r.items.sort((a, z) => a.start.localeCompare(z.start)).map(e => `<li>${esc(nice(e.day))}, ${esc(D.jobs[e.jobId]?.name || '')}: ${esc(clock(hm(e.start)))} to ${esc(clock(hm(e.stop)))}</li>`).join('')}</ul>` : ''}</section>`; }).join('')}<p class="mute">Finished time on the jobs you are assigned to now. If a time is wrong or missing, tell the office. They can correct it.</p></div>`;
 }
-const crewMore = note => head('More') + `<div class="wrap">${note}<p>Signed in as <strong>${esc(S.me.name)}</strong>${S.me.biz ? ` for ${esc(S.me.biz)}` : ''}.</p>${S.me.phone ? `<div>${linkBtn('tel:' + S.me.phone.replace(/[^0-9+]/g, ''), 'Call the office')}</div>` : ''}<p class="mute">The office sees the time, ticks, notes and photos you add.${S.me.gps === 'yes' ? ' Your location is checked once when you start a timer, to record how far you are from the site. It is not followed after that.' : ''} Without a signal, your work is kept on this phone and sent later.</p><div>${btn('c-leave', S.leaveSure ? 'Tap again to sign out' : 'Sign out', 'bad')}</div></div>`;
+const crewMore = note => head('More') + `<div class="wrap">${note}<p>Signed in as <strong>${esc(S.me.name)}</strong>${S.me.biz ? ` for ${esc(S.me.biz)}` : ''}.</p>${S.me.phone ? `<div>${linkBtn('tel:' + S.me.phone.replace(/[^0-9+]/g, ''), 'Call the office')}</div>` : ''}<p class="mute">The office sees the time, ticks, notes and photos you add, and when you have the app open.${S.me.gps === 'yes' ? ' Your location is checked once when you start a timer, to record how far you are from the site. It is not followed after that.' : ''} Without a signal, your work is kept on this phone and sent later.</p><div>${btn('c-leave', S.leaveSure ? 'Tap again to sign out' : 'Sign out', 'bad')}</div></div>`;
 Object.assign(SHEETS, {
   'c-visit'(d) {
     const v = findVisit(d.id), j = v.job, r = v.rec; if (!j) return ['Visit', '<p>This job is no longer assigned to you.</p>'];
@@ -602,6 +654,7 @@ Object.assign(SHEETS, {
 });
 const CREWDO = {
   'c-visit'(b) { open('c-visit', { id: b.dataset.id }); },
+  async 'c-say'(b) { const v = b.getAttribute('aria-pressed') === 'true' ? '' : b.dataset.v; if (!await beat({ say: v, sayAt: new Date().toISOString() })) toast(navigator.onLine ? 'Your status could not be sent. The office may need to update Shinebook first.' : 'You’re offline. Your status was not sent.'); },
   'c-drop'(b) { document.activeElement?.blur(); S.cOpen = S.cOpen === b.dataset.id ? '' : b.dataset.id; S.pinMsg = S.pinTry = ''; draw(); $('#c-pin')?.focus(); },
   'c-go'(b) { S.tab = 'jobs'; S.cOpen = b.dataset.id.slice(0, -11); S.pinMsg = S.pinTry = S.cq = ''; draw(); $('#c-pin')?.scrollIntoView({ block: 'center' }); $('#c-pin')?.focus(); },
   async 'c-unlock'(b) {
@@ -629,10 +682,20 @@ const OWNERDO = {
   pins() { if (C.err || C.pinErr) watchCrew(); open('pins', {}); },
   async 'pin-fill'(b) { b.disabled = true; let n = 0; for (const j of list('jobs')) if (j.status === 'active' && !j.pin) { const r = new Uint32Array(1); crypto.getRandomValues(r); if (await put('jobs', { ...D.jobs[j.id], pin: String(r[0] % 10000).padStart(4, '0'), pinAt: newId() })) n++; } drawSheet(); toast(`${n} PIN${n === 1 ? '' : 's'} set. Copy the list to share them.`); },
   'pin-copy'() { copy(list('jobs').filter(j => j.status === 'active' && j.pin).sort((a, b) => a.name.localeCompare(b.name)).map(j => `${j.name}: ${j.pin}`).join('\n')); },
-  logins() { if (C.err) watchCrew(); open('logins', {}); }, login(b) { open('login', { id: b.dataset.id }); }, 'lg-retry'() { watchCrew(); redrawLogin(); },
-  async 'lg-on'(b) { const id = V(); b.disabled = true; const code = NET.mint(); try { await NET.commit([[['/crewcodes', code], { book: NET.book, person: id }], [['invites', id], { code, made: new Date().toISOString() }]], true); toast('Login is on.'); } catch (e) { if (e?.code === 'permission-denied') C.err = 'rules'; else toast('That didn’t work. Check your connection and try again.'); redrawLogin(); } },
-  async 'lg-off'() { const d = S.sheet.d; if (!d.sure) { d.sure = 1; return drawSheet(); } d.sure = 0; if (!navigator.onLine) { drawSheet(); return toast('You’re offline. Connect first, so the login really ends.'); } try { await NET.commit(offOps(d.id), true); toast('Login turned off.'); } catch { toast('That didn’t work, so the login is still on. Try again.'); } redrawLogin(); },
-  async 'lg-copy'() { const p = people().find(x => x.id === V()); copy(`Your Shinebook login, ${p.name}:\n1. Open ${location.origin + location.pathname} in Safari.\n2. Tap Share, then Add to Home Screen.\n3. Open Shinebook from its new icon, tap Enter a code and type ${NET.show(C.invites[p.id].code)}`); },
+  logins() { if (S.sheet) close(); S.tab = 'crew'; draw(); }, login(b) { open('login', { id: b.dataset.id }); }, 'lg-retry'() { watchCrew(); redrawLogin(); },
+  invite() { if (C.err || C.partyErr) watchCrew(); open('invite', { name: '', phone: '', role: 'cleaner' }); },
+  async 'inv-old'(b) { const id = b.dataset.id, r = L.ROLES[S.sheet.d.role]; b.disabled = true; if (await savePerson(id, { can: r.can, see: r.see }) && await sendInvite(id)) { open('login', { id }); toast('Invite ready. Send them the code.'); } else b.disabled = false; },
+  async 'inv-new'(b) { const d = S.sheet.d, name = d.name.trim(), r = L.ROLES[d.role]; if (!name) return $('#i-name').focus(); if (/[,;&/+]|\sand\s/i.test(name)) return toast('Leave out commas, slashes and “and”, so the name can be matched to jobs.'); if (people().some(p => p.name.toLowerCase() === name.toLowerCase())) return toast('That name is already on your crew list. Pick it above, or add an initial.'); b.disabled = true; const id = newId(); if (await put('settings', { id: 'crew', people: [...people(), { id, name, phone: d.phone.trim(), wage: '', can: r.can, see: r.see }] }) && await sendInvite(id)) { open('login', { id }); toast('Invite ready. Send them the code.'); } else b.disabled = false; },
+  role(b) { const r = L.ROLES[b.dataset.v]; if (S.sheet.kind === 'invite') { S.sheet.d.role = b.dataset.v; return drawSheet(); } savePerson(V(), { can: r.can, see: r.see }); drawSheet(); toast(`Now a ${r.name.toLowerCase()}.`); },
+  async 'lg-on'(b) { b.disabled = true; if (await sendInvite(V())) toast('Invite ready. Send them the code.'); }, async 'lg-new'() { if (await sendInvite(V())) toast('New code made. The old one no longer works.'); },
+  async 'lg-share'() { const p = people().find(x => x.id === V()); try { await navigator.share({ text: inviteText(p) }); } catch (e) { if (e?.name !== 'AbortError') copy(inviteText(p)); } }, 'lg-copy'() { copy(inviteText(people().find(x => x.id === V()))); },
+  'lg-clear'() { NET.commit([[['presence', V()], { say: '', sayAt: '' }, 1]]).catch(() => toast('That didn’t work. Try again.')); },
+  async 'lg-off'() {
+    const d = S.sheet.d, p = people().find(x => x.id === d.id), was = Object.values(C.staff).some(x => x.person === d.id); if (!d.sure) { d.sure = 1; return drawSheet(); } d.sure = 0; if (!navigator.onLine) { drawSheet(); return toast('You’re offline. Connect first, so it really takes effect.'); }
+    try { await NET.commit(offOps(d.id), true); } catch { toast('That didn’t work, so they are still in the crew. Try again.'); return redrawLogin(); }
+    for (let w, n = 0; n < 5 && (w = timerOf(p)); n++) await setLog(w.id, l => l.map(e => !e.stop && (e.pid === p.id || (!e.pid && e.who === p.name)) ? { ...e, stop: new Date().toISOString() } : e));
+    toast(was ? `${p.name} was kicked from the crew.` : 'Invite cancelled.'); redrawLogin();
+  },
   async 'tf-crew'(b) { const j = D.jobs[V()], f = j.files.find(x => x.id === b.dataset.v), on = !f.crew; try { for (const id of f.parts) await ref('photos', id).patch({ job: on ? j.id : undefined }); if (await put('jobs', { ...D.jobs[j.id], files: D.jobs[j.id].files.map(x => x.id === f.id ? { ...x, crew: on } : x) })) toast(on ? 'Crew who can open this job can see it now. Check it has no prices in it.' : 'Hidden from crew.'); drawSheet(); } catch { toast('That didn’t work. Check your connection and try again.'); } },
 };
 // ---------- bids: details, areas, price, proposal, follow-up ----------
@@ -1234,7 +1297,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-a]')
 if (NET) document.addEventListener('visibilitychange', () => { if (document.hidden && C.deep && !S.me) syncCrew(); });
 // Tap a plan to zoom in, and again to zoom out. Keep running times current while the app is open.
 document.addEventListener('click', e => { const g = e.target.closest?.('.sheetpage'); if (g) { const r = g.getBoundingClientRect(), x = (e.clientX - r.left) / r.width, y = (e.clientY - r.top) / r.height, w = g.parentElement, on = g.classList.toggle('zoom'); if (on && w) { const s = $('#sheet'), n = g.getBoundingClientRect(); s.scrollLeft += n.left + n.width * x - innerWidth / 2; s.scrollTop += n.top + n.height * y - innerHeight / 2; } else $('#sheet').scrollLeft = 0; } });
-setInterval(() => { if (!document.hidden && !S.sheet && S.ready && S.tab === 'schedule' && Object.values(D.visits).some(L.running)) draw(); }, 30000);
+setInterval(() => { if (!document.hidden && !S.sheet && S.ready && (S.tab === 'crew' || (S.tab === 'schedule' && Object.values(D.visits).some(L.running)))) draw(); }, 30000);
 addEventListener('online', () => S.me && draw()); addEventListener('offline', () => S.me && draw());
 document.addEventListener('input', e => {
   const t = e.target, s = t.dataset, v = t.type === 'checkbox' ? t.checked : t.value;
@@ -1287,8 +1350,7 @@ document.addEventListener('change', async e => {
     if (v && !L.goodPin(v)) { t.value = j.pin || ''; return toast('Use 4 to 8 digits, numbers only.'); }
     const { pin, pinAt, ...o } = j; if (await put('jobs', v ? { ...o, pin: v, pinAt: newId() } : o)) { toast(v ? `PIN set for ${j.name}.` : `${j.name} no longer has a PIN.`); redrawLogin(); } return;
   }
-  if (t.id === 'lg-see') { put('settings', { id: 'crew', people: people().map(p => p.id === V() ? { ...p, see: t.value } : p) }); return drawSheet(); }
-  if (t.id === 'co-alarm' || t.id === 'co-contact') { put('settings', { ...crewOpt(), id: 'crewapp', [t.id.slice(3)]: t.value }); return; }
+  if (t.dataset.can) { const p = people().find(x => x.id === V()), k = t.dataset.can, c = new Set(canOf(p)); if (k !== 'all') t.checked ? c.add(k) : c.delete(k); savePerson(p.id, { can: [...c], see: k === 'all' ? (t.checked ? 'all' : 'mine') : p.see || 'mine' }); return drawSheet(); }
   if (t.id === 'job-from' && t.value) return jobFrom(t.value);
   if (t.dataset.log && t.value) { const id = V(); setLog(id, l => { const x = l[+t.dataset.log], d = new Date(x[t.dataset.f]), [h, m] = t.value.split(':'); d.setHours(h, m, 0, 0); x[t.dataset.f] = d.toISOString(); if (x.stop && x.stop <= x.start) { const z = new Date(x.stop); z.setDate(z.getDate() + (t.dataset.f === 'stop' ? 1 : 0)); x.stop = z > new Date(x.start) ? z.toISOString() : x.start; } return l; }); }
   if (t.id === 'v-move' && L.isISO(t.value)) { const id = V(), orig = id.slice(-10); await setVisit(id, { movedTo: t.value === orig ? undefined : t.value }, `Moved to ${nice(t.value)}.`); }

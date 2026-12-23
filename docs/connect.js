@@ -43,7 +43,7 @@ const spot = p => p[0][0] === '/' ? [p[0].slice(1), ...p.slice(1)] : ['books', b
 let leaving = false;
 const net = {
   get book() { return book; }, get person() { return person; }, mint, show, qr,
-  add: (...x) => F.arrayUnion(...x), rem: (...x) => F.arrayRemove(...x), gone: () => F.deleteField(),
+  add: (...x) => F.arrayUnion(...x), rem: (...x) => F.arrayRemove(...x), gone: () => F.deleteField(), now: () => F.serverTimestamp(),
   watch(p, next, fail = () => {}, since) {
     const o = { includeMetadataChanges: true };
     if (p.length % 2 === 0) return F.onSnapshot(F.doc(fs, ...spot(p)), o, s => next(s.exists() ? s.data() : null, s.metadata.fromCache), fail);
@@ -126,7 +126,7 @@ async function wipe(why) {
   location.reload();
 }
 const removed = () => wipe('This device no longer has access to the book. Enter the current pairing code to join again.');
-const crewOff = () => wipe('Your crew login was turned off. Ask the office for a new code.');
+const crewOff = () => wipe('You were removed from the crew. Ask the office for a new invite.');
 async function newCode(b, extra = {}) { const code = mint(); if (info.code) b.delete(F.doc(fs, 'codes', info.code)); b.set(F.doc(fs, 'codes', code), { book }); b.update(F.doc(fs, 'books', book), { code, ...extra }); }
 
 // ---------- welcome screens ----------

@@ -14,7 +14,7 @@ button:disabled{opacity:.5;cursor:default}
 input,select,textarea{width:100%;min-height:46px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:10px 12px;font-size:16px}
 textarea{min-height:92px;resize:vertical}input[type=checkbox]{width:24px;min-height:24px;height:24px;accent-color:var(--blue);flex:none;margin:0}
 label{display:grid;gap:5px;font-weight:600;font-size:14px;align-content:start}label.tick{display:flex;align-items:center;gap:12px;min-height:44px;font-size:16px;font-weight:500}
-#nav{position:fixed;z-index:5;inset:auto 0 0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));background:var(--bg);border-top:1px solid var(--line);padding-bottom:var(--b)}
+#nav{position:fixed;z-index:5;inset:auto 0 0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));background:var(--bg);border-top:1px solid var(--line);padding-bottom:var(--b)}
 #nav b{display:none}#nav button{background:none;border-radius:0;padding:8px 2px;font-size:13px;display:grid;justify-items:center;gap:2px;color:var(--mute)}
 #nav button[aria-current]{color:var(--link)}#nav svg{width:24px;height:24px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 main{padding-bottom:calc(96px + var(--b));min-height:100%}
@@ -88,8 +88,16 @@ progress{width:100%;height:12px;accent-color:var(--blue)}
 .total label{color:#fff}.total input,.total select{color:var(--ink)}.total .lose{background:var(--sponge);color:#10163a;border-radius:8px;padding:6px 10px;font-weight:700}
 .sec{display:flex;align-items:center;gap:8px;min-height:52px}.sec input{flex:none;width:26px;height:26px}.sec .grow{flex:1;min-width:0}.fu{display:grid;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}.fu>label:not(.tick),.fu>.row{margin-left:36px}.scope h3{font-size:17px}h4{font-size:15px;margin:12px 0 2px}.facts details summary{min-height:28px;color:var(--link)}
 
-@media (max-width:759px){#nav.four-up{grid-template-columns:repeat(4,minmax(0,1fr))}}
+@media (max-width:759px){#nav.five-up{grid-template-columns:repeat(5,minmax(0,1fr))}}
 .drop .item .end{display:flex;align-items:center;gap:8px}.drop .item svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;transition:transform .15s}.drop .item[aria-expanded=true] svg{transform:rotate(180deg)}.dropbody{display:grid;gap:14px;padding:4px 0 20px}.dropbody details{border-bottom:1px solid var(--line)}.dropbody details ul{padding-bottom:12px}.dropbody .facts details{border:0}
 .pinbox{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}.pins li{display:grid;grid-template-columns:minmax(0,1fr) 112px;gap:12px;align-items:center;padding:10px 0}.pins small{display:block}.pins input{text-align:center;font-variant-numeric:tabular-nums}
 .sheetpage{cursor:zoom-in}.sheetpage.zoom{width:250%;max-width:none;cursor:zoom-out}
 .bar{left:0}
+
+.party{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;padding:0;list-style:none}.party li{display:grid}
+.card{display:grid;justify-items:center;align-content:start;gap:4px;width:100%;min-height:196px;padding:18px 10px 14px;border:2px solid var(--line);border-radius:20px;background:var(--bg);color:inherit;text-align:center;font-weight:400}.card strong{font-size:18px;overflow-wrap:anywhere}.card small{overflow-wrap:anywhere}.card em{font-style:normal;font-size:13px;font-weight:600;color:var(--mute);margin-top:auto;padding-top:6px}
+.card.work{border-color:var(--sponge);background:color-mix(in srgb,var(--sponge) 14%,var(--bg))}.card.on{border-color:#15a06a}.card.away .face,.card.wait .face{opacity:.55}.card.wait,.card.add{border-style:dashed}.card.add .face{background:var(--blue)}
+.face{position:relative;display:grid;place-items:center;flex:none;width:68px;height:68px;border-radius:50%;color:#fff;font-size:24px;font-weight:800;margin-bottom:6px}.face i{position:absolute;right:1px;bottom:1px;width:19px;height:19px;border-radius:50%;border:3px solid var(--bg);background:#8a90ad}.face i.on{background:#15a06a}.face i.work{background:var(--sponge)}.face i.out{display:none}
+.who{display:flex;gap:14px;align-items:center}.who small{display:block}.who .face{margin:0}
+.roles{display:grid;gap:8px;margin:8px 0}.roles button{display:grid;gap:2px;text-align:left;padding:12px 14px;font-weight:400;border:2px solid transparent}.roles button[aria-pressed=true]{border-color:var(--blue);background:var(--bg);color:inherit}
+@media (max-width:420px){#nav button{font-size:10.5px;padding-left:0;padding-right:0}}

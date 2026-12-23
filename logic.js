@@ -314,7 +314,12 @@ const L = (() => {
   const assigned = (j, name) => { const n = String(name || '').trim().toLowerCase(); return !!n && String(j.crew || '').toLowerCase().split(/[,;&\/\n+]|\sand\s/).some(x => x.trim() === n); };
   const pickKeys = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
   // The crew copy of a job: listed fields only, so anything added to jobs later stays private until it is added here.
-  const crewJob = (j, o = {}) => ({ ...pickKeys(j, ['name', 'address', 'building', 'category', 'sqft', 'freq', 'days', 'start', 'end', 'time', 'timeEnd', 'hours', 'crew', 'tasks', 'areas', 'notes', 'status', 'loc', 'entry', 'parking', 'supplyRoom', ...(o.contact === 'no' ? [] : ['contact', 'role', 'phone']), ...(o.alarm === 'no' ? [] : ['alarm'])]), todos: (j.todos || []).filter(t => !t.done).map(t => ({ id: t.id, t: t.t })), files: (j.files || []).filter(f => f.crew).map(f => pickKeys(f, ['id', 'name', 'size', 'parts', 'kind'])) });
+  const crewJob = (j, o = {}) => ({ ...pickKeys(j, ['name', 'address', 'building', 'category', 'sqft', 'freq', 'days', 'start', 'end', 'time', 'timeEnd', 'hours', 'crew', 'tasks', 'areas', 'notes', 'status', 'loc', 'parking', 'supplyRoom', ...(o.contact === 'no' ? [] : ['contact', 'role', 'phone']), ...(o.alarm === 'no' ? [] : ['alarm']), ...(o.entry === 'no' ? [] : ['entry'])]), todos: (j.todos || []).filter(t => !t.done).map(t => ({ id: t.id, t: t.t })), ...(o.files === 'no' ? {} : { files: crewFiles(j) }) });
+  const crewFiles = j => (j.files || []).filter(f => f.crew).map(f => pickKeys(f, ['id', 'name', 'size', 'parts', 'kind']));
+  // The pieces of a job that only some roles get. Each is stored apart, so the database can refuse it.
+  const crewParts = j => { const o = { alarm: pickKeys(j, ['alarm']), entry: pickKeys(j, ['entry']), contact: pickKeys(j, ['contact', 'role', 'phone']), files: { files: crewFiles(j) } }; if (!o.files.files.length) delete o.files; for (const k in o) if (!Object.values(o[k]).some(Boolean)) delete o[k]; return o; };
+  const ROLES = { helper: { name: 'Helper', can: [], see: 'mine' }, cleaner: { name: 'Cleaner', can: ['alarm', 'entry', 'files', 'team'], see: 'mine' }, lead: { name: 'Team lead', can: ['alarm', 'entry', 'files', 'team', 'contact'], see: 'all' } };
+  const roleOf = (can, see) => Object.keys(ROLES).find(k => ROLES[k].see === (see || 'mine') && same([...ROLES[k].can].sort(), [...can].sort())) || 'custom';
   // One line in a crew member's job list. A locked job gives its name, and its schedule if they are assigned to it, but nothing else.
   const crewLine = (j, mine, lock) => ({ id: j.id, name: j.name, ...(mine ? { mine: true } : {}), ...(lock ? { lock: j.pinAt || '1', ...(mine ? pickKeys(j, ['freq', 'days', 'start', 'end', 'time', 'timeEnd']) : {}) } : {}) });
   const goodPin = p => /^\d{4,8}$/.test(p || '');
@@ -348,6 +353,6 @@ const L = (() => {
 
   const key = j => (j.name + '|' + (j.address || '')).toLowerCase().replace(/[^a-z0-9|]/g, '');
   const csv = rows => rows.map(r => r.map(c => { c = String(c ?? ''); if (/^[=+\-@\t]/.test(c) && isNaN(c)) c = "'" + c; return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(',')).join('\r\n');
-  return { DAYS, FREQ, FIELDS, areaHours, floors, dueTasks, rarer, jobAreas, groupTasks, flatTasks, paperCost, avgWage, crewNames, splitLog, notes, assigned, crewJob, crewLine, goodPin, crewVisit, same, entries, span, worked, running, timesheet, score, poor, aging, ticket, meters, gap, iso, date, today, add, dow, weekStart, monthEnd, isISO, num, cents, occurs, visitsOn, visitsPerMonth, price, parseTable, guessMap, pdfJobs, parseDate, parseTime, parseDays, parseFreq, toJob, key, csv };
+  return { DAYS, FREQ, FIELDS, areaHours, floors, dueTasks, rarer, jobAreas, groupTasks, flatTasks, paperCost, avgWage, crewNames, splitLog, notes, assigned, crewJob, crewParts, ROLES, roleOf, crewLine, goodPin, crewVisit, same, entries, span, worked, running, timesheet, score, poor, aging, ticket, meters, gap, iso, date, today, add, dow, weekStart, monthEnd, isISO, num, cents, occurs, visitsOn, visitsPerMonth, price, parseTable, guessMap, pdfJobs, parseDate, parseTime, parseDays, parseFreq, toJob, key, csv };
 })();
 if (typeof module !== 'undefined') module.exports = L;

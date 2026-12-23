@@ -16,6 +16,8 @@ service cloud.firestore {
     }
     function listed(b, p, j) { return j in get(/databases/$(db)/documents/books/$(b)/crew/$(p)).data.jobs; }
     function onSite(b, j) { return request.auth != null && listed(b, person(b), j) && opened(b, person(b), j); }
+    // What this person's role lets them see beyond the basics: alarm, entry, contact, files, team.
+    function can(b, k) { return k in get(/databases/$(db)/documents/books/$(b)/crew/$(person(b))).data.get('can', []); }
     // Every PIN entry is recorded and counted, right or wrong. After each fifth one there is a five minute wait.
     function pinTry(b, id) {
       let p = person(b);
@@ -85,6 +87,15 @@ service cloud.firestore {
         allow read, write: if member(b);
         allow get: if request.auth != null && person(b) == p;
       }
+      // Who is online, and the status they picked. Crew write only their own.
+      match /presence/{p} {
+        allow read, write: if member(b);
+        allow read: if request.auth != null && can(b, 'team');
+        allow get: if request.auth != null && person(b) == p;
+        allow create, update: if request.auth != null && person(b) == p && request.resource.data.keys().hasOnly(['at', 'working', 'say', 'sayAt'])
+          && request.resource.data.at == request.time && request.resource.data.working is bool
+          && request.resource.data.get('say', '') in ['', 'ready', 'way', 'help'];
+      }
       // Job PINs. Crew can never read one, only record an entry of their own.
       match /pins/{j} { allow read, write: if member(b); }
       match /opens/{id} {
@@ -95,6 +106,11 @@ service cloud.firestore {
       match /sites/{j} {
         allow read, write: if member(b);
         allow get: if onSite(b, j);
+        // The parts of a job that depend on the person's role, each in its own record.
+        match /parts/{k} {
+          allow read, write: if member(b);
+          allow get: if onSite(b, j) && can(b, k);
+        }
         match /work/{id} {
           allow read, write: if member(b);
           allow read: if onSite(b, j);
