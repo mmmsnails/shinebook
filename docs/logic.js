@@ -31,7 +31,7 @@ const L = (() => {
     const out = [];
     for (const j of jobs) {
       const own = visits[j.id + '_' + s];
-      if (own ? !own.movedTo && (own.status || occurs(j, s) || own.start) : occurs(j, s))
+      if (own ? !own.movedTo && (own.status || occurs(j, s) || own.start || own.log?.length) : occurs(j, s))
         out.push({ id: j.id + '_' + s, job: j, date: s, rec: own || {} });
     }
     for (const [id, v] of Object.entries(visits)) if (v.movedTo === s) {
@@ -45,16 +45,18 @@ const L = (() => {
     return { once: 1, weekly: n * 52 / 12, biweekly: n * 26 / 12, every4: n * 13 / 12, monthly: 1 }[freq] || 1;
   }
 
-  // Square feet one person cleans per hour. Starting points only; every rate can be edited.
-  const RATES = { 'Open office': 4000, 'Private offices': 2800, 'Restrooms': 600, 'Kitchen or break room': 1500, 'Lobby': 3500, 'Hallways': 6000, 'Stairs': 1800, 'Classrooms': 4000, 'Exam rooms': 1800, 'Retail floor': 5000, 'Warehouse': 10000, 'Bedrooms': 900, 'Living areas': 1000, 'Bathrooms at home': 250, 'Other': 2500 };
+  // Time for one area. Counting fixtures (toilets, sinks, urinals) replaces the size-based time, since it is more exact.
+  const areaHours = a => num(a.fixtures) > 0 ? num(a.fixtures) * 3 / 60 : num(a.rate) > 0 ? num(a.sqft) / num(a.rate) : 0;
+  // Average of several wages, weighted by the hours each person works.
+  const avgWage = w => { const h = w.reduce((t, x) => t + num(x.hours), 0); return h ? cents(w.reduce((t, x) => t + num(x.wage) * num(x.hours), 0) / h) : 0; };
   function price(b) {
-    const hours = b.areas.reduce((t, a) => t + (num(a.rate) > 0 ? num(a.sqft) / num(a.rate) : 0), 0) + num(b.extraHours);
+    const hours = b.areas.reduce((t, a) => t + areaHours(a), 0) + num(b.extraHours);
     const labor = hours * num(b.wage) * (1 + num(b.payroll) / 100);
     const supplies = labor * num(b.supplies) / 100, overhead = labor * num(b.overhead) / 100;
-    const cost = labor + supplies + overhead, m = Math.min(90, Math.max(0, num(b.margin)));
-    const visit = cents(Math.max(cost / (1 - m / 100), hours ? num(b.minimum) : 0));
+    const other = num(b.other), cost = labor + supplies + overhead + other, m = Math.min(90, Math.max(0, num(b.margin)));
+    const suggested = cents(Math.max(cost / (1 - m / 100), hours ? num(b.minimum) : 0)), visit = num(b.fixed) > 0 ? cents(num(b.fixed)) : suggested;
     const per = visitsPerMonth(b.freq, b.days);
-    return { hours, labor, supplies, overhead, cost, visit, profit: visit - cost, per, month: cents(visit * per), sqft: b.areas.reduce((t, a) => t + num(a.sqft), 0) };
+    return { hours, labor, supplies, overhead, other, cost, suggested, visit, profit: visit - cost, per, month: cents(visit * per), sqft: b.areas.reduce((t, a) => t + num(a.sqft), 0) };
   }
 
   // ---------- import ----------
@@ -247,8 +249,31 @@ const L = (() => {
     return { text: pages.map(p => pdfLines(p).map(l => l.cells.map(c => c.s).join('\t')).join('\n')).join('\n\n').trim() };
   }
 
+  // ---------- time, inspections, money owed ----------
+  // Older visits hold one start and stop; newer ones hold a list with a name on each.
+  const entries = v => v.log?.length ? v.log : v.start ? [{ who: '', start: v.start, ...(v.stop ? { stop: v.stop } : {}) }] : [];
+  const span = e => e.start && e.stop ? Math.max(0, (new Date(e.stop) - new Date(e.start)) / 36e5) : 0;
+  const worked = v => entries(v).reduce((t, e) => t + span(e), 0);
+  const running = v => entries(v).some(e => !e.stop);
+  // Hours and pay per person for seven days starting at `from`.
+  function timesheet(visits, people, from) {
+    const to = add(from, 6), by = {};
+    for (const v of Object.values(visits)) for (const e of entries(v)) {
+      const d = iso(new Date(e.start)); if (!e.stop || d < from || d > to) continue;
+      const who = e.who || 'No name', row = by[who] ||= { who, days: Array(7).fill(0), hours: 0, off: 0, items: [] };
+      row.days[gap(from, d)] += span(e); row.hours += span(e); if (e.off) row.off++; row.items.push({ ...e, jobId: v.jobId, day: d });
+    }
+    return Object.values(by).map(r => { const wage = num(people.find(p => p.name === r.who)?.wage); return { ...r, wage, pay: cents(r.hours * wage) }; }).sort((a, b) => a.who.localeCompare(b.who));
+  }
+  const GRADE = { pass: 1, fix: .5, fail: 0, 1: .2, 2: .4, 3: .6, 4: .8, 5: 1 };
+  const score = items => { const g = items.filter(x => x.g); return g.length ? Math.round(g.reduce((t, x) => t + GRADE[x.g], 0) / g.length * 100) : null; };
+  const poor = items => items.filter(x => x.g && GRADE[x.g] < .7);
+  // Unpaid totals by how late they are: not due, 1-30, 31-60, 61-90, over 90 days.
+  function aging(list, now = today()) { const o = [0, 0, 0, 0, 0]; for (const i of list) { const d = gap(i.due, now); o[d <= 0 ? 0 : d <= 30 ? 1 : d <= 60 ? 2 : d <= 90 ? 3 : 4] += i.total; } return o.map(cents); }
+  function meters(a, b) { const r = x => x * Math.PI / 180, h = Math.sin(r(b.lat - a.lat) / 2) ** 2 + Math.cos(r(a.lat)) * Math.cos(r(b.lat)) * Math.sin(r(b.lng - a.lng) / 2) ** 2; return Math.round(12742000 * Math.asin(Math.sqrt(h))); }
+
   const key = j => (j.name + '|' + (j.address || '')).toLowerCase().replace(/[^a-z0-9|]/g, '');
   const csv = rows => rows.map(r => r.map(c => { c = String(c ?? ''); if (/^[=+\-@\t]/.test(c) && isNaN(c)) c = "'" + c; return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(',')).join('\r\n');
-  return { DAYS, FREQ, RATES, FIELDS, iso, date, today, add, dow, weekStart, monthEnd, isISO, num, cents, occurs, visitsOn, visitsPerMonth, price, parseTable, guessMap, pdfJobs, parseDate, parseTime, parseDays, parseFreq, toJob, key, csv };
+  return { DAYS, FREQ, FIELDS, areaHours, avgWage, entries, span, worked, running, timesheet, score, poor, aging, meters, gap, iso, date, today, add, dow, weekStart, monthEnd, isISO, num, cents, occurs, visitsOn, visitsPerMonth, price, parseTable, guessMap, pdfJobs, parseDate, parseTime, parseDays, parseFreq, toJob, key, csv };
 })();
 if (typeof module !== 'undefined') module.exports = L;

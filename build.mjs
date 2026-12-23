@@ -4,7 +4,7 @@ import fs from 'node:fs'; import path from 'node:path'; import crypto from 'node
 const out = 'docs', nm = 'node_modules/';
 fs.rmSync(out, { recursive: true, force: true }); fs.mkdirSync(out + '/vendor', { recursive: true });
 const cp = (a, b) => fs.copyFileSync(a, path.join(out, b));
-for (const f of ['app.js', 'app.css', 'logic.js', 'pdf.js', 'pdf.worker.js']) cp(f, f);
+for (const f of ['app.js', 'app.css', 'catalog.js', 'logic.js', 'pdf.js', 'pdf.worker.js']) cp(f, f);
 for (const f of ['connect.js', 'web.css', 'firebase-config.js', 'icon-180.png', 'icon-512.png']) cp('web/' + f, f);
 cp(nm + 'jspdf/dist/jspdf.umd.min.js', 'vendor/jspdf.js'); cp(nm + 'exceljs/dist/exceljs.min.js', 'vendor/exceljs.js');
 cp(nm + 'jsqr/dist/jsQR.js', 'vendor/jsqr.js'); cp(nm + 'qrcode-generator/qrcode.js', 'vendor/qrcode.js');

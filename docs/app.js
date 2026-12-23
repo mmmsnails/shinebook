@@ -3,9 +3,11 @@
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const COLS = ['jobs', 'visits', 'bids', 'invoices', 'inspections', 'settings'];
-const DEF = { biz: '', phone: '', email: '', address: '', tax: 0, terms: 14, note: '', currency: 'USD' };
-const S = { tab: 'schedule', day: L.today(), q: '', jobFilter: 'active', invFilter: 'open', sheet: null, ready: false, error: '', late: false };
-const D = Object.fromEntries(COLS.map(c => [c, {}]));
+const DEF = { biz: '', phone: '', email: '', address: '', tax: 0, terms: 14, note: '', currency: 'USD', logo: '', scale: 'simple', gps: 'no', radius: 200, attach: [],
+  letter: 'Dear {contact},\n\nThank you for showing us around {customer}. This proposal sets out what we would clean, how often, and what it costs. We based the price on the size of each area and the time the work takes, so you can see exactly what you are paying for.\n\nIf anything here should change, call or email us and we will revise it.\n\n{business}',
+  agree: 'We supply the labor, equipment and cleaning products unless we agree otherwise.\nInvoices are due within {days} days.\nEither side may end the service with 30 days of written notice.\nTell us about any problem within one working day and we will put it right.\nThis price is good for 30 days from the date of this proposal.' };
+const S = { tab: 'schedule', day: L.today(), q: '', jobFilter: 'active', invFilter: 'open', view: 'day', who: '', sheet: null, ready: false, error: '', late: false };
+const D = Object.fromEntries([...COLS, 'photos'].map(c => [c, {}])); // photos are fetched one at a time and only remembered here
 let db, uid, downloads, sample, imgLimits, saving = 0, base = '';
 
 const list = c => Object.values(D[c]);
@@ -67,6 +69,34 @@ async function start() {
   }, () => { clearTimeout(timer); S.error = 'lost'; draw(); });
 }
 
+// ---------- crew, places and photos ----------
+const COLORS = ['#1b3fd6', '#c2410c', '#0b6b57', '#a21caf', '#a16207', '#be123c', '#0e7490', '#4d7c0f'];
+const people = () => D.settings.crew?.people || [];
+const onJob = j => people().filter(p => p.name && (j.crew || '').toLowerCase().includes(p.name.toLowerCase()));
+const tint = p => COLORS[Math.max(0, people().findIndex(x => x.id === p.id)) % COLORS.length];
+const gpsOn = () => !!window.SHINE && conf().gps === 'yes' && !!navigator.geolocation;
+const locate = () => new Promise((ok, no) => navigator.geolocation.getCurrentPosition(p => ok({ lat: p.coords.latitude, lng: p.coords.longitude, acc: Math.round(p.coords.accuracy) }), no, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }));
+async function shrink(file, max = 1100, cap = 150000, type = 'image/jpeg') {
+  const url = URL.createObjectURL(file), img = new Image();
+  try { img.src = url; await img.decode(); } finally { URL.revokeObjectURL(url); }
+  for (let side = max, q = .8; ; side *= .8, q = Math.max(.5, q - .08)) {
+    const k = Math.min(1, side / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, img.naturalWidth * k); c.height = Math.max(1, img.naturalHeight * k);
+    const x = c.getContext('2d'); if (type === 'image/jpeg') { x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); } x.drawImage(img, 0, 0, c.width, c.height);
+    const d = c.toDataURL(type, q); if (d.length < cap || side < 160) return d;
+  }
+}
+const isPic = d => /^data:image\/(jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(d || '');
+async function addPhoto(data) { const id = newId(); await queue('photos', id, () => ref('photos', id).set({ data, created: new Date().toISOString() })); D.photos[id] = { id, data }; return id; }
+const asked = {};
+function photo(id) {
+  if (!D.photos[id]) asked[id] ||= ref('photos', id).get().then(s => { const d = s.data()?.data; D.photos[id] = { id, data: isPic(d) ? d : '' }; }, () => { D.photos[id] = { id, data: '' }; }).then(() => { delete asked[id]; document.querySelectorAll(`[data-pic="${CSS.escape(id)}"]`).forEach(e => { if (D.photos[id].data) e.src = D.photos[id].data; else e.replaceWith('Photo not available'); }); });
+  return D.photos[id]?.data || '';
+}
+const dropPhotos = ids => ids.forEach(id => { delete D.photos[id]; queue('photos', id, () => ref('photos', id).delete()).catch(() => {}); });
+const pics = (ids = [], act = '') => ids.length ? `<div class="pics">${ids.map(id => `<figure><img data-pic="${esc(id)}" alt="Photo" ${photo(id) ? `src="${esc(photo(id))}"` : ''}>${act ? btn(act, '×', '', `data-v="${esc(id)}" aria-label="Remove photo"`) : ''}</figure>`).join('')}</div>` : '';
+let picked;
+function pick(fn, o = {}) { const f = $('#f-pic'); f.accept = o.accept || 'image/*'; f.multiple = !!o.many; picked = fn; f.click(); }
+
 // ---------- small pieces ----------
 const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const NAV = { schedule: ['Schedule', '<rect x="3" y="5" width="18" height="16" rx="3"/><path d="M3 10h18M8 3v4M16 3v4"/>'], jobs: ['Jobs', '<path d="M4 21V8l8-5 8 5v13zM10 21v-6h4v6"/>'], bids: ['Bids', '<rect x="5" y="3" width="14" height="18" rx="3"/><path d="M9 7h6M9 12h.01M15 12h.01M9 16h.01M15 16h.01"/>'], invoices: ['Invoices', '<path d="M5 3h14v18l-3.5-2-3.5 2-3.5-2L5 21zM9 8h6M9 12h6"/>'], more: ['More', '<path d="M5 12h.01M12 12h.01M19 12h.01"/>'] };
@@ -105,21 +135,34 @@ function draw() {
 }
 const head = (title, right = '', below = '') => `<header class="top"><div class="row between nowrap"><h1>${title}</h1>${right}</div>${below}</header>`;
 
+// Things that need a person today: late starts, bids to chase, invoices past due.
+function attention() {
+  const now = L.today(), t = new Date(), mins = t.getHours() * 60 + t.getMinutes(), out = [];
+  for (const v of L.visitsOn(list('jobs'), D.visits, now)) if (v.job.time && !v.rec.status && !L.entries(v.rec).length) { const [h, m] = v.job.time.split(':'); const late = mins - (+h * 60 + +m); if (late > 15) out.push(['visit', v.id, v.job.name, `Not started, due at ${clock(v.job.time)}`]); }
+  for (const b of list('bids')) if (b.status === 'sent' && b.followUp && b.followUp <= now) out.push(['bid', b.id, b.name || 'Untitled bid', `Follow up on this bid, sent ${b.sent ? nice(b.sent) : 'earlier'}`]);
+  for (const i of list('invoices')) if (!i.paid && i.due < now) out.push(['invoice', i.id, i.name, `Invoice ${i.number} is ${L.gap(i.due, now)} days late, ${money(invTotal(i).total)}`]);
+  return out;
+}
 function schedule(note) {
-  const ws = L.weekStart(S.day), J = list('jobs'), now = L.today(), vs = L.visitsOn(J, D.visits, S.day);
-  const days = [...Array(7)].map((_, i) => { const d = L.add(ws, i), n = L.visitsOn(J, D.visits, d).filter(v => v.rec.status !== 'skipped').length; return `<button type="button" data-a="day" data-v="${d}" aria-pressed="${d === S.day}" class="${d === now ? 'now' : ''}" aria-label="${esc(nice(d))}, ${n} visits">${L.DAYS[i]}<b>${+d.slice(8)}</b><i>${n || ''}</i></button>`; }).join('');
-  const work = vs.filter(v => v.rec.status !== 'skipped'), done = work.filter(v => v.rec.status === 'done');
+  const ws = L.weekStart(S.day), J = list('jobs'), now = L.today(), P = people(), me = P.find(p => p.id === S.who), day = d => L.visitsOn(me ? J.filter(j => onJob(j).includes(me)) : J, D.visits, d), vs = day(S.day);
+  const week = [...Array(7)].map((_, i) => L.add(ws, i));
+  const days = week.map((d, i) => { const n = day(d).filter(v => v.rec.status !== 'skipped').length; return `<button type="button" data-a="day" data-v="${d}" aria-pressed="${d === S.day}" class="${d === now ? 'now' : ''}" aria-label="${esc(nice(d))}, ${n} visits">${L.DAYS[i]}<b>${+d.slice(8)}</b><i>${n || ''}</i></button>`; }).join('');
+  const work = vs.filter(v => v.rec.status !== 'skipped'), done = work.filter(v => v.rec.status === 'done'), need = S.day === now ? attention() : [];
+  const list1 = S.view === 'week'
+    ? week.map(d => { const x = day(d); return `<section data-day="${d}"><h3>${esc(nice(d, { weekday: 'long', month: 'short', day: 'numeric' }))}</h3>${x.length ? `<ul class="list">${x.map(visitRow).join('')}</ul>` : '<p class="mute">Nothing scheduled</p>'}</section>`; }).join('')
+    : vs.length ? `<div class="row between"><p><strong>${done.length} of ${work.length} done</strong></p>${work.some(v => v.job.hours) ? `<small>${hrs(work.reduce((t, v) => t + (v.job.hours || 0), 0))} planned</small>` : ''}</div><ul class="list">${vs.map(visitRow).join('')}</ul>`
+    : `<p class="mute">Nothing scheduled${me ? ' for ' + esc(me.name) : ''}. ${me ? '' : esc(nextUp(J))}</p>`;
   return head(S.day === now ? 'Today' : esc(nice(S.day, { weekday: 'long' })), btn('add-visit', 'Add', 'sun'),
     `<div class="row between nowrap" style="margin-top:12px"><small>${esc(nice(S.day, { month: 'long', day: 'numeric', year: 'numeric' }))}</small><div class="row nowrap" style="gap:0">${btn('week', '‹', 'txt', 'data-v="-7" aria-label="Previous week"')}${S.day !== now ? btn('day', 'Today', 'txt', `data-v="${now}"`) : ''}${btn('week', '›', 'txt', 'data-v="7" aria-label="Next week"')}</div></div><div class="week">${days}</div>`) +
   `<div class="wrap">${note}${!J.length ? `<div class="empty">${BUCKET}<h2>Bring your jobs with you</h2><p>Import them from a PDF or spreadsheet${window.SHINE ? '' : ', or from screenshots of your old app’s job screens'}. You review everything before it is saved.</p><div class="row">${btn('import', 'Import jobs', 'go')}${btn('new-job', 'Add one by hand')}</div></div>`
-    : vs.length ? `<div class="row between"><p><strong>${done.length} of ${work.length} done</strong></p>${work.some(v => v.job.hours) ? `<small>${hrs(work.reduce((t, v) => t + (v.job.hours || 0), 0))} planned</small>` : ''}</div><ul class="list">${vs.map(visitRow).join('')}</ul>`
-    : `<p class="mute">Nothing scheduled. ${esc(nextUp(J))}</p>`}</div>`;
+    : `<div class="chips">${[['day', 'Day'], ['week', 'Week']].map(([k, n]) => btn('view', n, '', `data-v="${k}" aria-pressed="${S.view === k}"`)).join('')}${P.length ? '<span class="gapbar"></span>' + P.map(p => btn('who', `<i class="dot" style="background:${tint(p)}"></i>${esc(p.name)}`, '', `data-v="${esc(p.id)}" aria-pressed="${S.who === p.id}"`)).join('') : ''}</div>
+    ${need.length ? `<section class="need"><h3>Needs attention</h3><ul>${need.slice(0, 6).map(([k, id, t, d]) => `<li><button type="button" data-a="${k}" data-id="${esc(id)}"><strong>${esc(t)}</strong><span>${esc(d)}</span></button></li>`).join('')}</ul>${need.length > 6 ? `<small>And ${need.length - 6} more</small>` : ''}</section>` : ''}${list1}`}</div>`;
 }
 function nextUp(J) { for (let i = 1; i < 60; i++) { const d = L.add(S.day, i), v = L.visitsOn(J, D.visits, d); if (v.length) return `Next visit is ${nice(d)}, ${v[0].job.name}.`; } return ''; }
 function visitRow(v) {
-  const r = v.rec, st = r.status, live = r.start && !r.stop && !st;
+  const r = v.rec, st = r.status, live = !st && L.running(r), crew = onJob(v.job);
   return `<li class="visit ${st === 'done' ? 'is-done' : st === 'skipped' ? 'is-skip' : ''}">${btn('done', TICK, 'tickbtn', `data-id="${esc(v.id)}" aria-pressed="${st === 'done'}" aria-label="Done: ${esc(v.job.name)}"`)}
-  <button type="button" class="item" data-a="visit" data-id="${esc(v.id)}"><span class="grow"><strong>${esc(v.job.name)}</strong><small>${esc([clock(v.job.time), v.job.crew, v.job.address].filter(Boolean).join(' · ')) || esc(repeat(v.job))}</small>${live ? ' <span class="tag sun">Timer running</span>' : ''}${v.moved ? ` <span class="tag">Moved from ${esc(nice(v.moved))}</span>` : ''}</span>${v.job.billing === 'visit' && v.job.price ? `<span class="end">${money(r.price ?? v.job.price)}</span>` : ''}</button></li>`;
+  <button type="button" class="item" data-a="visit" data-id="${esc(v.id)}"><span class="grow"><strong>${crew.map(p => `<i class="dot" style="background:${tint(p)}"></i>`).join('')}${esc(v.job.name)}</strong><small>${esc([clock(v.job.time), v.job.crew, v.job.address].filter(Boolean).join(' · ')) || esc(repeat(v.job))}</small>${live ? ' <span class="tag sun">Timer running</span>' : ''}${v.moved ? ` <span class="tag">Moved from ${esc(nice(v.moved))}</span>` : ''}</span>${v.job.billing === 'visit' && v.job.price ? `<span class="end">${money(r.price ?? v.job.price)}</span>` : ''}</button>${st ? '' : `<span class="grip" data-drag="${esc(v.id)}" aria-hidden="true" title="Drag to another day">${svg('<path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"/>')}</span>`}</li>`;
 }
 
 const jobs = note => head('Jobs', btn('new-job', 'Add', 'sun'), `<input id="q" type="search" placeholder="Search name, address or crew" aria-label="Search jobs" value="${esc(S.q)}" style="margin-top:16px">`) + `<div class="wrap" id="jobs">${note}${jobsList()}</div>`;
@@ -130,9 +173,11 @@ function jobsList() {
   ${f.length ? `<ul class="list">${f.map(j => `<li><button type="button" class="item" data-a="job" data-id="${esc(j.id)}"><span class="grow"><strong>${esc(j.name)}</strong><small>${esc(repeat(j))}${j.address ? ' · ' + esc(j.address) : ''}</small></span><span class="end">${j.price ? money(j.price) : ''}<small>${j.price ? (j.billing === 'month' ? 'a month' : 'a visit') : ''}</small></span></button></li>`).join('')}</ul>` : `<p class="mute">${all.length ? 'No jobs match.' : 'No jobs yet. Import your list or add the first one.'}</p>`}`;
 }
 
+const svc = d => CATALOG.SERVICES[d.service] ? d.service : 'janitorial', unit = d => CATALOG.SERVICES[svc(d)].unit;
+const bidKind = d => svc(d) === 'janitorial' ? d.building || '' : CATALOG.SERVICES[svc(d)].name;
 function bids(note) {
   const b = list('bids').sort((a, z) => (z.created || '').localeCompare(a.created || ''));
-  return head('Bids', btn('new-bid', 'New bid', 'sun')) + `<div class="wrap">${note}${b.length ? `<ul class="list">${b.map(x => { const p = L.price(x); return `<li><button type="button" class="item" data-a="bid" data-id="${esc(x.id)}"><span class="grow"><strong>${esc(x.name || 'Untitled bid')}</strong><small>${p.sqft.toLocaleString()} sq ft · ${hrs(p.hours)} a visit</small> <span class="tag ${x.status === 'won' ? 'ok' : x.status === 'lost' ? 'red' : ''}">${{ won: 'Won', lost: 'Lost', sent: 'Sent' }[x.status] || 'Draft'}</span></span><span class="end">${money(x.freq === 'once' ? p.visit : p.month)}<small>${x.freq === 'once' ? 'one time' : 'a month'}</small></span></button></li>`; }).join('')}</ul>` : `<div class="empty"><h2>Price a job by its square footage</h2><p>Add each area, how fast you clean it and what labor costs you. Shinebook works out the hours, your cost and the price, and makes a PDF proposal.</p>${btn('new-bid', 'Start a bid', 'go')}</div>`}</div>`;
+  return head('Bids', btn('new-bid', 'New bid', 'sun')) + `<div class="wrap">${note}${b.length ? `<ul class="list">${b.map(x => { const p = L.price(x); return `<li><button type="button" class="item" data-a="bid" data-id="${esc(x.id)}"><span class="grow"><strong>${esc(x.name || 'Untitled bid')}</strong><small>${esc([bidKind(x), p.sqft ? `${p.sqft.toLocaleString()} ${unit(x)}` : '', hrs(p.hours) + ' a visit'].filter(Boolean).join(' · '))}</small> <span class="tag ${x.status === 'won' ? 'ok' : x.status === 'lost' ? 'red' : ''}">${{ won: 'Won', lost: 'Lost', sent: 'Sent' }[x.status] || 'Draft'}</span></span><span class="end">${money(x.freq === 'once' ? p.visit : p.month)}<small>${x.freq === 'once' ? 'one time' : 'a month'}</small></span></button></li>`; }).join('')}</ul>` : `<div class="empty"><h2>Price a job by its square footage</h2><p>Pick the building and its total size. Shinebook fills in the areas and tasks, works out the hours, your cost and the price, and makes a PDF proposal.</p>${btn('new-bid', 'Start a bid', 'go')}</div>`}</div>`;
 }
 
 const invTotal = i => { const sub = L.cents(i.lines.reduce((t, l) => t + L.num(l.amount), 0)), tax = L.cents(sub * L.num(i.tax) / 100); return { sub, tax, total: L.cents(sub + tax) }; };
@@ -150,11 +195,15 @@ function unbilled() {
   }
   return Object.values(out).map(x => ({ ...x, lines: x.lines.sort((a, z) => a.date.localeCompare(z.date)), total: x.lines.reduce((t, l) => t + (l.amount || 0), 0) })).sort((a, z) => a.job.name.localeCompare(z.job.name));
 }
+function agingBars(open) {
+  const a = L.aging(open.map(i => ({ due: i.due, total: invTotal(i).total }))), top = Math.max(...a, 1);
+  return `<section class="aging"><h3>How late it is</h3>${['Not due yet', '1 to 30 days', '31 to 60 days', '61 to 90 days', 'Over 90 days'].map((n, i) => a[i] ? `<div><span>${n}</span><b><i class="${i ? 'late' : ''}" style="width:${a[i] / top * 100}%"></i></b><span>${money(a[i])}</span></div>` : '').join('')}</section>`;
+}
 function invoices(note) {
   const all = list('invoices').sort((a, z) => z.number - a.number), u = unbilled(), open = all.filter(i => !i.paid), now = L.today();
   const paid = all.filter(i => i.paid?.slice(0, 7) === now.slice(0, 7)), f = all.filter(i => S.invFilter === 'all' || !!i.paid === (S.invFilter === 'paid'));
   const tot = x => money(x.reduce((t, i) => t + invTotal(i).total, 0));
-  return head('Invoices') + `<div class="wrap">${note}<div class="sum"><p><b>${tot(open)}</b><small>owed to you</small></p><p><b>${money(u.reduce((t, x) => t + x.total, 0))}</b><small>done, not invoiced</small></p><p><b>${tot(paid)}</b><small>paid this month</small></p></div>
+  return head('Invoices') + `<div class="wrap">${note}<div class="sum"><p><b>${tot(open)}</b><small>owed to you</small></p><p><b>${money(u.reduce((t, x) => t + x.total, 0))}</b><small>done, not invoiced</small></p><p><b>${tot(paid)}</b><small>paid this month</small></p></div>${open.length ? agingBars(open) : ''}
   ${u.length ? `<section><div class="row between"><h2>Ready to invoice</h2>${u.length > 1 ? btn('inv-all', `Invoice all ${u.length}`) : ''}</div><ul class="list" style="margin-top:12px">${u.map(x => `<li><button type="button" class="item" data-a="inv-make" data-id="${esc(x.job.id)}"><span class="grow"><strong>${esc(x.job.name)}</strong><small>${x.lines.length} ${x.lines.length === 1 ? 'item' : 'items'}</small></span><span class="end">${money(x.total)}<small>Create</small></span></button></li>`).join('')}</ul></section>` : ''}
   <section style="display:grid;gap:12px"><div class="chips">${[['open', 'Unpaid'], ['paid', 'Paid'], ['all', 'All']].map(([k, n]) => btn('invf', n, '', `data-v="${k}" aria-pressed="${S.invFilter === k}"`)).join('')}</div>${f.length ? `<ul class="list">${f.map(i => `<li><button type="button" class="item" data-a="invoice" data-id="${esc(i.id)}"><span class="grow"><strong>${esc(i.name)}</strong><small>No. ${esc(i.number)} · ${esc(full(i.date))}</small> ${i.paid ? '<span class="tag ok">Paid</span>' : i.due < now ? '<span class="tag red">Overdue</span>' : ''}</span><span class="end">${money(invTotal(i).total)}</span></button></li>`).join('')}</ul>` : `<p class="mute">${all.length ? 'None here.' : 'Finish a visit on the schedule and it appears here, ready to invoice.'}</p>`}</section></div>`;
 }
@@ -163,40 +212,53 @@ function more(note) {
   const ins = list('inspections').sort((a, z) => z.date.localeCompare(a.date)).slice(0, 20), live = list('jobs').some(j => j.status === 'active');
   const web = window.SHINE;
   return head('More') + `<div class="wrap">${note}
-  <section style="display:grid;gap:12px"><h2>Your data</h2><ul class="list">${[...(web ? [['devices', 'Devices and pairing code', 'Add another iPhone or iPad, or remove one']] : []), ['import', 'Import jobs', web ? 'PDF, spreadsheet or pasted list' : 'PDF, spreadsheet, pasted list or screenshots'], ['settings', 'Business details', 'Name, tax and payment terms for invoices'], ['csv', 'Export jobs to a spreadsheet', 'CSV file of every job'], ['backup', 'Save a full backup', 'Everything, in one file'], ['restore', 'Restore from a backup', 'Adds back records from a backup file']].map(([a, t, s]) => `<li>${`<button type="button" class="item" data-a="${a}"><span class="grow"><strong>${t}</strong><small>${s}</small></span></button>`}</li>`).join('')}</ul></section>
-  <section style="display:grid;gap:12px"><div class="row between"><h2>Inspections</h2>${live ? btn('new-insp', 'Inspect a site') : ''}</div>${ins.length ? `<ul class="list">${ins.map(i => `<li><button type="button" class="item" data-a="insp" data-id="${esc(i.id)}"><span class="grow"><strong>${esc(D.jobs[i.jobId]?.name || i.name)}</strong><small>${esc(full(i.date))}</small></span><span class="end">${score(i)}</span></button></li>`).join('')}</ul>` : '<p class="mute">Score a site against its task list and keep the record with the job.</p>'}</section>
+  <section style="display:grid;gap:12px"><h2>Your data</h2><ul class="list">${[...(web ? [['devices', 'Devices and pairing code', 'Add another iPhone or iPad, or remove one']] : []), ['import', 'Import jobs', web ? 'PDF, spreadsheet or pasted list' : 'PDF, spreadsheet, pasted list or screenshots'], ['crew', 'Crew', 'Names, phone numbers and wages'], ['times', 'Timesheets', 'Hours and pay by week'], ['settings', 'Business details', 'Logo, tax, payment terms and check-in options'], ['proposal', 'Proposal wording', 'Cover letter, terms and pages to attach'], ['csv', 'Export jobs to a spreadsheet', 'CSV file of every job'], ['invcsv', 'Export invoices to a spreadsheet', 'CSV file for QuickBooks or your accountant'], ['backup', 'Save a full backup', 'Everything, in one file'], ['restore', 'Restore from a backup', 'Adds back records from a backup file']].map(([a, t, s]) => `<li>${`<button type="button" class="item" data-a="${a}"><span class="grow"><strong>${t}</strong><small>${s}</small></span></button>`}</li>`).join('')}</ul></section>
+  <section style="display:grid;gap:12px"><div class="row between"><h2>Inspections</h2>${live ? btn('new-insp', 'Inspect a site') : ''}</div>${ins.length ? `<ul class="list">${ins.map(i => `<li><button type="button" class="item" data-a="insp" data-id="${esc(i.id)}"><span class="grow"><strong>${esc(D.jobs[i.jobId]?.name || i.name)}</strong><small>${esc(full(i.date))}</small></span><span class="end">${score(i)}</span></button></li>`).join('')}</ul>${trend(list('inspections'))}` : '<p class="mute">Score a site against its task list and keep the record with the job.</p>'}</section>
   <p class="mute">${web ? 'Your jobs sync to every device paired with this book. Without a signal, changes are kept here and sync later.' : 'Everything is saved to your Claude account and appears on any device where you open Shinebook signed in to it.'}</p></div>`;
 }
-const score = i => { const g = i.items.filter(x => x.g); return g.length ? Math.round(g.reduce((t, x) => t + { pass: 1, fix: .5, fail: 0 }[x.g], 0) / g.length * 100) + '%' : 'Not scored'; };
+const score = i => { const n = L.score(i.items); return n === null ? 'Not scored' : n + '%'; };
+// Average score by site, lowest first, so weak sites stand out.
+function trend(all) {
+  const by = {}; for (const i of all) { const n = L.score(i.items); if (n !== null) (by[D.jobs[i.jobId]?.name || i.name] ||= []).push(n); }
+  const rows = Object.entries(by).map(([k, v]) => [k, Math.round(v.reduce((a, b) => a + b, 0) / v.length)]).sort((a, b) => a[1] - b[1]).slice(0, 8);
+  return rows.length > 1 ? `<div class="aging"><h3>Average score by site</h3>${rows.map(([k, n]) => `<div><span>${esc(k)}</span><b><i class="${n < 70 ? 'late' : ''}" style="width:${n}%"></i></b><span>${n}%</span></div>`).join('')}</div>` : '';
+}
 
 // ---------- sheets ----------
 function open(kind, d, x = {}) { $('#toast').innerHTML = ''; undoFn = null; S.sheet = { kind, d, ...x }; base = JSON.stringify(d); drawSheet(); const s = $('#sheet'); if (!s.open) s.showModal(); s.scrollTop = 0; }
 function close() { S.sheet = null; document.body.append($('#toast')); $('#sheet').close(); $('#sheet').innerHTML = ''; }
-const dirty = () => ['job-edit', 'bid', 'insp', 'settings', 'invoice-edit', 'import'].includes(S.sheet?.kind) && JSON.stringify(S.sheet.d) !== base;
+const dirty = () => ['job-edit', 'bid', 'insp', 'settings', 'proposal', 'crew', 'invoice-edit', 'import'].includes(S.sheet?.kind) && JSON.stringify(S.sheet.d) !== base;
 function drawSheet() {
   if (!S.sheet) return;
   const s = $('#sheet'), y = s.scrollTop, [title, body, action = ''] = SHEETS[S.sheet.kind](S.sheet.d);
   const t = $('#toast'); if (s.contains(t)) document.body.append(t);
-  s.innerHTML = `<div class="bar">${btn('close', S.sheet.kind.match(/edit|bid|insp|settings/) ? 'Cancel' : 'Close', 'txt')}<h2 id="sheet-t">${esc(title)}</h2>${action}</div><div class="body">${body}</div>`;
+  s.innerHTML = `<div class="bar">${btn('close', S.sheet.kind.match(/edit|bid|insp|settings|proposal|crew/) ? 'Cancel' : 'Close', 'txt')}<h2 id="sheet-t">${esc(title)}</h2>${action}</div><div class="body">${body}</div>`;
   if (t.innerHTML) s.append(t);
+  initSign();
   s.scrollTop = y;
 }
 const findVisit = id => { const [jobId, dt] = [id.slice(0, -11), id.slice(-10)]; return { id, job: D.jobs[jobId], rec: D.visits[id] || { jobId, date: dt }, date: D.visits[id]?.movedTo || dt }; };
 const facts = r => `<div class="facts">${r.filter(x => x[1]).map(([k, v, raw]) => `<div><span>${k}</span><p>${raw ? v : esc(v)}</p></div>`).join('')}</div>`;
 const contactFacts = j => [['Contact', j.contact], ['Phone', j.phone && `<a href="tel:${esc(j.phone.replace(/[^0-9+]/g, ''))}">${esc(j.phone)}</a>`, 1], ['Email', j.email && `<a href="mailto:${esc(j.email)}">${esc(j.email)}</a>`, 1], ['Address', j.address && `<a href="https://maps.apple.com/?q=${esc(encodeURIComponent(j.address))}" target="_blank" rel="noopener">${esc(j.address)}</a>`, 1]];
-const worked = r => r.start && r.stop ? Math.max(0, (new Date(r.stop) - new Date(r.start)) / 36e5) : 0;
+const worked = L.worked, hm = s => { const d = new Date(s); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+const mail = (to, subject, body) => `mailto:${encodeURIComponent(to || '').replace(/%40/g, '@')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+const linkBtn = (href, t, x = '') => `<a class="btn" href="${esc(href)}" ${x}>${t}</a>`;
 const daysPick = d => `<div><p style="font-size:14px;font-weight:600;margin-bottom:5px">Days</p><div class="days">${L.DAYS.map((n, i) => btn('dayp', n, '', `data-v="${i}" aria-pressed="${d.days.includes(i)}"`)).join('')}</div></div>`;
 const freqOpts = Object.entries(L.FREQ);
 const SHEETS = {
   visit(d) {
     const v = findVisit(d.id), j = v.job, r = v.rec; if (!j) return ['Visit', '<p>This job was deleted.</p>'];
-    const st = r.status, run = r.start && !r.stop, h = worked(r);
+    const st = r.status, log = L.entries(r), h = worked(r), P = people(), who = d.who ?? (onJob(j)[0]?.name || ''), busy = log.some(e => !e.stop && e.who === who);
     return [j.name, `<p>${esc(nice(v.date, { weekday: 'long', month: 'long', day: 'numeric' }))}${j.time ? ', ' + esc(clock(j.time)) : ''} ${st ? `<span class="tag ${st === 'done' ? 'ok' : 'red'}">${st === 'done' ? 'Done' : 'Skipped'}</span>` : ''}</p>
-    <div class="row">${st ? btn('v-reopen', 'Reopen visit') : btn('v-done', 'Mark done', 'go') + (run ? btn('v-stop', 'Stop timer', 'sun') : btn('v-start', r.stop ? 'Restart timer' : 'Start timer', 'sun')) + btn('v-skip', 'Skip')}</div>
-    ${r.start ? `<p class="mute">Started ${esc(new Date(r.start).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))}${r.stop ? `, worked ${hrs(h)}${j.hours ? ` of ${hrs(j.hours)} planned` : ''}` : ''}</p>` : ''}
+    <div class="row">${st ? btn('v-reopen', 'Reopen visit') : btn('v-done', 'Mark done', 'go') + btn('v-skip', 'Skip')}</div>
+    <section class="time"><div class="row between"><h3>Time</h3>${h ? `<small>${hrs(h)} worked${j.hours ? ` of ${hrs(j.hours)} planned` : ''}</small>` : ''}</div>
+    ${log.length ? `<ul class="list">${log.map((e, i) => `<li><strong>${esc(e.who || 'No name')}</strong>${e.off ? `<span class="tag red">${e.dist.toLocaleString()} m from site</span>` : e.dist >= 0 ? '<span class="tag ok">On site</span>' : ''}<div class="row nowrap"><input type="time" id="t-${i}-s" data-log="${i}" data-f="start" value="${hm(e.start)}" aria-label="Start">${e.stop ? `<input type="time" id="t-${i}-e" data-log="${i}" data-f="stop" value="${hm(e.stop)}" aria-label="Stop">` : btn('v-stop', 'Stop', 'sun', `data-v="${i}"`)}${btn('v-untime', '×', 'bad', `data-v="${i}" aria-label="Remove this time"`)}</div></li>`).join('')}</ul>` : ''}
+    ${st ? '' : `<div class="row nowrap">${P.length ? `<select id="i-who" data-k="who" aria-label="Who is working"><option value="">No name</option>${P.map(p => `<option${p.name === who ? ' selected' : ''}>${esc(p.name)}</option>`).join('')}</select>` : ''}${btn('v-start', 'Start timer', 'sun', busy ? 'disabled' : '')}</div>`}</section>
+    ${onJob(j).filter(p => p.phone).length ? `<div class="row">${onJob(j).filter(p => p.phone).map(p => linkBtn(`sms:${p.phone.replace(/[^0-9+]/g, '')}?&body=${encodeURIComponent(`${j.name}, ${nice(v.date)}${j.time ? ' at ' + clock(j.time) : ''}. ${j.address || ''}`)}`, `Text ${esc(p.name)}`)).join('')}</div>` : ''}
     ${facts([...contactFacts(j), ['Crew', j.crew], ['Planned', j.hours ? hrs(j.hours) : ''], ['Job notes', j.notes]])}
     ${j.tasks?.length ? `<section><h3>Task list</h3>${j.tasks.map((t, i) => `<label class="tick"><input type="checkbox" data-a="v-task" data-v="${i}" id="vt-${i}"${r.ticks?.includes(t) ? ' checked' : ''}><span>${esc(t)}</span></label>`).join('')}</section>` : ''}
     ${field('note', 'Notes from this visit', { area: 1, v: d.note ?? r.note ?? '' })}
+    <section class="time"><h3>Photos</h3>${pics(r.photos, 'v-unpic')}<div>${btn('v-pic', 'Add photos')}</div></section>
     ${st ? '' : `<label>Move to another day<input type="date" id="v-move" value="${esc(v.date)}"></label>`}
     <div class="row">${btn('job', 'Open job', '', `data-id="${esc(j.id)}"`)}${btn('v-note', 'Save notes')}</div>`];
   },
@@ -206,8 +268,8 @@ const SHEETS = {
     const past = Object.entries(D.visits).filter(([, v]) => v.jobId === j.id && v.status).sort((a, z) => (z[1].movedTo || z[1].date).localeCompare(a[1].movedTo || a[1].date));
     const inv = list('invoices').filter(i => i.jobId === j.id), ins = list('inspections').filter(i => i.jobId === j.id);
     const vb = (id, l, r) => `<li><button type="button" class="item" data-a="visit" data-id="${esc(id)}"><span class="grow">${esc(l)}</span><span class="end">${r}</span></button></li>`;
-    return [j.name, `<div class="row">${j.status === 'paused' ? '<span class="tag red">Paused</span>' : ''}${btn('j-pause', j.status === 'paused' ? 'Resume job' : 'Pause job')}${btn('new-insp', 'Inspect', '', `data-id="${esc(j.id)}"`)}</div>
-    ${facts([...contactFacts(j), ['Repeats', repeat(j) + (j.freq === 'once' ? `, ${full(j.start)}` : '')], ['Time', clock(j.time)], ['Price', j.price ? `${money(j.price)} ${j.billing === 'month' ? 'a month' : 'a visit'}` : ''], ['Planned', j.hours ? hrs(j.hours) : ''], ['Size', j.sqft ? j.sqft.toLocaleString() + ' sq ft' : ''], ['Crew', j.crew], ['Notes', j.notes], ['Tasks', j.tasks?.join('\n')]])}
+    return [j.name, `<div class="row">${j.status === 'paused' ? '<span class="tag red">Paused</span>' : ''}${btn('j-pause', j.status === 'paused' ? 'Resume job' : 'Pause job')}${btn('new-insp', 'Inspect', '', `data-id="${esc(j.id)}"`)}${gpsOn() ? btn('j-loc', j.loc ? 'Update site location' : 'I’m at this site') : ''}</div>
+    ${facts([...contactFacts(j), ['Building', j.building], ['Site location', j.loc ? 'Saved for check-ins' : ''], ['Repeats', repeat(j) + (j.freq === 'once' ? `, ${full(j.start)}` : '')], ['Time', clock(j.time)], ['Price', j.price ? `${money(j.price)} ${j.billing === 'month' ? 'a month' : 'a visit'}` : ''], ['Planned', j.hours ? hrs(j.hours) : ''], ['Size', j.sqft ? j.sqft.toLocaleString() + ' sq ft' : ''], ['Crew', j.crew], ['Notes', j.notes], ['Tasks', j.tasks?.join('\n')]])}
     ${next.length ? `<section><h3>Coming up</h3><ul class="list">${next.slice(0, 4).map(v => vb(v.id, nice(v.date), '')).join('')}</ul></section>` : ''}
     ${past.length ? `<section><h3>History</h3><ul class="list">${past.slice(0, 12).map(([id, v]) => vb(id, full(v.movedTo || v.date), v.status === 'done' ? (worked(v) ? hrs(worked(v)) : 'Done') : 'Skipped')).join('')}</ul></section>` : ''}
     ${ins.length ? `<p>${ins.length} ${ins.length === 1 ? 'inspection' : 'inspections'}, latest ${score(ins.sort((a, z) => z.date.localeCompare(a.date))[0])}</p>` : ''}
@@ -220,29 +282,64 @@ const SHEETS = {
     <div class="two">${field('price', 'Price', { num: 1 })}${field('billing', 'Charged', { opts: [['visit', 'Per visit'], ['month', 'Per month']] })}</div>
     <div class="two">${field('freq', 'How often', { opts: freqOpts })}${field('start', d.freq === 'once' ? 'Date' : 'First visit', { type: 'date' })}${d.freq === 'once' ? '' : field('end', 'Last visit (optional)', { type: 'date' })}</div>
     ${['weekly', 'biweekly', 'every4'].includes(d.freq) ? daysPick(d) : ''}
-    <div class="two">${field('time', 'Start time', { type: 'time' })}${field('hours', 'Planned hours', { num: 1 })}${field('sqft', 'Square feet', { num: 1 })}${field('crew', 'Crew')}</div>
+    <div class="two">${field('time', 'Start time', { type: 'time' })}${field('hours', 'Planned hours', { num: 1 })}${field('sqft', 'Square feet', { num: 1 })}${field('building', 'Building type', { opts: [['', 'Not set'], ...Object.keys(CATALOG.BUILDINGS).map(x => [x, x])] })}</div>
+    ${field('crew', 'Crew')}${people().length ? `<div class="chips">${people().map(p => btn('j-crew', esc(p.name), '', `data-v="${esc(p.name)}" aria-pressed="${onJob(d).includes(p)}"`)).join('')}</div>` : ''}
     ${field('tasks', 'Task list, one per line', { area: 1, ph: 'Empty bins\nWipe counters\nMop floors' })}${field('notes', 'Notes', { area: 1, ph: 'Alarm, parking, supplies' })}`, btn('j-save', 'Save', 'go')];
   },
   bid(d) {
-    const p = L.price(d);
-    return [d.id ? 'Bid' : 'New bid', `<div class="two">${field('name', 'Customer or site')}${field('address', 'Address')}${field('status', 'Status', { opts: [['draft', 'Draft'], ['sent', 'Sent'], ['won', 'Won'], ['lost', 'Lost']] })}</div>
-    <section><h3>Areas</h3><small>Speeds are rough starting points. Change them to match how your crew really works.</small><ul class="areas">${d.areas.map((a, i) => `<li><select id="a-${i}-type" data-area="${i}" data-f="type" aria-label="Area type">${Object.keys(L.RATES).map(t => `<option${t === a.type ? ' selected' : ''}>${t}</option>`).join('')}</select><label>Square feet<input id="a-${i}-sqft" data-area="${i}" data-f="sqft" inputmode="decimal" value="${esc(a.sqft)}"></label><label>Sq ft per hour<input id="a-${i}-rate" data-area="${i}" data-f="rate" inputmode="decimal" value="${esc(a.rate)}"></label>${btn('area-del', '×', 'bad', `data-v="${i}" aria-label="Remove area" style="padding:0"`)}</li>`).join('')}</ul>${btn('area-add', 'Add area', 'txt')}</section>
+    const p = L.price(d), s = svc(d), jan = s === 'janitorial', R = CATALOG.rates(s), u = unit(d);
+    return [d.id ? 'Bid' : 'New bid', `<div class="two roomy">${field('service', 'Kind of cleaning', { v: s, opts: Object.entries(CATALOG.SERVICES).map(([k, x]) => [k, x.name]) })}${field('building', 'Building type', { opts: [['', 'Choose a building'], ...Object.keys(CATALOG.BUILDINGS).map(x => [x, x])] })}</div>
+    <div class="two">${field('total', u === 'panes' ? 'Number of panes' : 'Total square feet', { num: 1, ph: 'A rough size is fine' })}<div class="low">${btn('b-fill', 'Fill in the areas', '', jan && !d.building ? 'disabled' : '')}</div></div>
+    <section><h3>${jan ? 'Areas' : 'Work'}</h3><small>Sizes and speeds are rough starting points. Change them to match the walk-through and how your crew really works.</small>
+    ${d.areas.length ? `<ul class="areas">${d.areas.map((a, i) => `<li><select id="a-${i}-type" data-area="${i}" data-f="type" aria-label="${jan ? 'Area' : 'Method'}">${[...new Set([a.type, ...Object.keys(R)])].map(t => `<option${t === a.type ? ' selected' : ''}>${esc(t)}</option>`).join('')}</select><label>${u === 'panes' ? 'Panes' : 'Square feet'}<input id="a-${i}-sqft" data-area="${i}" data-f="sqft" inputmode="decimal" value="${esc(a.sqft)}"></label><label>${u === 'panes' ? 'Panes an hour' : 'Sq ft per hour'}<input id="a-${i}-rate" data-area="${i}" data-f="rate" inputmode="decimal" value="${esc(a.rate)}"></label>${btn('area-del', '×', 'bad', `data-v="${i}" aria-label="Remove area" style="padding:0"`)}
+      <button type="button" class="txt wide" data-a="area-open" data-v="${i}" aria-expanded="${!!a.open}">${a.open ? 'Hide' : 'Details'} · ${hrs(L.areaHours(a))}, ${(a.tasks || []).length} tasks</button>${a.open ? areaMore(a, i, u, jan) : ''}</li>`).join('')}</ul>` : `<p class="mute">Choose a building type above to load its usual areas and tasks.</p>`}${btn('area-add', jan ? 'Add area' : 'Add more work', 'txt')}</section>
     <div class="two">${field('freq', 'How often', { opts: freqOpts })}${field('extraHours', 'Extra hours a visit', { num: 1 })}</div>${['weekly', 'biweekly', 'every4'].includes(d.freq) ? daysPick(d) : ''}
-    <div class="two">${field('wage', 'Hourly wage', { num: 1 })}${field('payroll', 'Payroll taxes, %', { num: 1 })}${field('supplies', 'Supplies, % of labor', { num: 1 })}${field('overhead', 'Overhead, % of labor', { num: 1 })}${field('margin', 'Profit margin, %', { num: 1 })}${field('minimum', 'Minimum per visit', { num: 1 })}</div>
-    <div class="total" id="bid-total">${bidTotal(p, d)}</div>${field('notes', 'Scope and notes for the customer', { area: 1 })}
-    <div class="row">${btn('b-pdf', 'Proposal PDF')}${btn('b-job', 'Turn into a job')}${d.id ? btn('b-del', 'Delete', 'bad') : ''}</div>`, btn('b-save', 'Save', 'go')];
+    <div class="two">${field('wage', 'Hourly wage', { num: 1 })}${field('payroll', 'Payroll taxes, %', { num: 1 })}${field('supplies', 'Supplies, % of labor', { num: 1 })}${field('overhead', 'Overhead, % of labor', { num: 1 })}${field('other', 'Other costs a visit', { num: 1 })}${field('minimum', 'Minimum per visit', { num: 1 })}${field('margin', 'Profit margin, %', { num: 1 })}${field('fixed', 'Your own price a visit', { num: 1, ph: 'Leave empty to use ours' })}</div>
+    <section>${d.wages ? `<h3>Average wage</h3><small>For a crew on different wages. Hours are per visit.</small><ul class="areas">${d.wages.map((w, i) => `<li><label>Wage<input id="w-${i}-wage" data-wage="${i}" data-f="wage" inputmode="decimal" value="${esc(w.wage)}"></label><label>Hours<input id="w-${i}-hours" data-wage="${i}" data-f="hours" inputmode="decimal" value="${esc(w.hours)}"></label>${btn('wage-del', '×', 'bad', `data-v="${i}" aria-label="Remove" style="padding:0"`)}</li>`).join('')}</ul>${btn('wage-add', 'Add a person', 'txt')}` : btn('wage-open', 'Average several wages', 'txt')}</section>
+    <div class="total" id="bid-total">${bidTotal(p, d)}</div>
+    <h3>Customer</h3><div class="two">${field('name', 'Customer or site')}${field('contact', 'Contact person')}${field('phone', 'Phone', { type: 'tel' })}${field('email', 'Email', { type: 'email' })}</div>${field('address', 'Address')}
+    <div class="two">${field('status', 'Status', { opts: [['draft', 'Draft'], ['sent', 'Sent'], ['won', 'Won'], ['lost', 'Lost']] })}${d.status === 'sent' ? field('followUp', 'Follow up on', { type: 'date' }) : ''}</div>
+    ${field('notes', 'Notes for the customer', { area: 1 })}${field('own', 'Private notes', { area: 1 })}
+    <div class="row">${btn('b-pdf', 'Proposal PDF', 'go')}${linkBtn(mail(d.email, `Cleaning proposal for ${d.name || 'your building'}`, fill('Hello {contact},\n\nAttached is our cleaning proposal for {customer}. Happy to answer any questions.\n\n{business}', d)), 'Email customer')}${btn('b-sheet', 'Worksheet PDF')}${btn('b-job', 'Turn into a job')}${d.id ? btn('b-dup', 'Duplicate') + btn('b-del', 'Delete', 'bad') : ''}</div>`, btn('b-save', 'Save', 'go')];
   },
-  settings: () => ['Business details', `${field('biz', 'Business name')}<div class="two">${field('phone', 'Phone', { type: 'tel' })}${field('email', 'Email', { type: 'email' })}</div>${field('address', 'Address')}<div class="two">${field('tax', 'Sales tax, %', { num: 1 })}${field('terms', 'Days to pay', { num: 1 })}${field('currency', 'Currency', { opts: ['USD', 'CAD', 'GBP', 'EUR', 'AUD', 'NZD'].map(x => [x, x]) })}</div>${field('note', 'Note on every invoice', { area: 1, ph: 'How to pay you' })}`, btn('s-save', 'Save', 'go')],
+  crew: d => ['Crew', `<p class="mute">Wages stay in your timesheets and are never printed for customers.</p><ul class="areas">${d.people.map((p, i) => `<li><label style="grid-column:1/-1">Name<input id="c-${i}-name" data-crew="${i}" data-f="name" value="${esc(p.name)}" autocomplete="off"></label><label>Phone<input id="c-${i}-phone" data-crew="${i}" data-f="phone" type="tel" value="${esc(p.phone)}"></label><label>Hourly wage<input id="c-${i}-wage" data-crew="${i}" data-f="wage" inputmode="decimal" value="${esc(p.wage)}"></label>${btn('crew-del', '×', 'bad', `data-v="${i}" aria-label="Remove ${esc(p.name)}" style="padding:0"`)}</li>`).join('')}</ul><div>${btn('crew-add', 'Add a person')}</div>`, btn('crew-save', 'Save', 'go')],
+  times(d) {
+    const T = L.timesheet(D.visits, people(), d.from), open = Object.values(D.visits).filter(v => L.running(v)).length;
+    return ['Timesheets', `<div class="row between nowrap">${btn('t-week', '‹', '', 'data-v="-7" aria-label="Previous week"')}<strong>${esc(nice(d.from, { month: 'short', day: 'numeric' }))} to ${esc(full(L.add(d.from, 6)))}</strong>${btn('t-week', '›', '', 'data-v="7" aria-label="Next week"')}</div>
+    ${open ? `<p class="warn">${open} ${open === 1 ? 'timer is' : 'timers are'} still running and not counted yet.</p>` : ''}
+    ${T.length ? T.map(r => `<section><div class="row between"><h3>${esc(r.who)}</h3><strong>${r.hours.toFixed(2)} h${r.wage ? `, ${money(r.pay)}` : ''}</strong></div><div class="hours">${r.days.map((h, i) => `<span>${L.DAYS[i]}<b>${h ? h.toFixed(1) : '–'}</b></span>`).join('')}</div>${r.off ? `<span class="tag red">${r.off} check-in away from the site</span>` : ''}</section>`).join('') + `<div class="line"><strong>Total</strong><span><strong>${T.reduce((t, r) => t + r.hours, 0).toFixed(2)} h, ${money(T.reduce((t, r) => t + r.pay, 0))}</strong></span></div><div>${btn('t-csv', 'Export this week', 'go')}</div>` : '<p class="mute">No finished time this week. Start the timer on a visit to record hours.</p>'}`];
+  },
+  proposal: d => ['Proposal wording', `<small>{customer}, {contact}, {business}, {building} and {days} are filled in for each bid.</small>${field('letter', 'Cover letter', { area: 1, cls: 'tall' })}${field('agree', 'Terms, one per line', { area: 1, cls: 'tall' })}
+    <section class="time"><h3>Pages to attach</h3><small>Up to three pictures or one-page PDFs, such as your insurance certificate.</small><ul class="list">${d.attach.map((a, i) => `<li class="row between nowrap" style="padding:8px 0"><span>${esc(a.name)}</span>${btn('att-del', 'Remove', 'bad', `data-v="${i}"`)}</li>`).join('')}</ul>${d.attach.length < 3 ? `<div>${btn('att-add', 'Add a page')}</div>` : ''}</section>`, btn('s-save', 'Save', 'go')],
+  settings: d => ['Business details', `<div class="row nowrap">${isPic(d.logo) ? `<img class="logo" src="${esc(d.logo)}" alt="Your logo">` : ''}${btn('logo', isPic(d.logo) ? 'Change logo' : 'Add your logo')}${d.logo ? btn('logo-del', 'Remove', 'bad') : ''}</div>${field('biz', 'Business name')}<div class="two">${field('phone', 'Phone', { type: 'tel' })}${field('email', 'Email', { type: 'email' })}</div>${field('address', 'Address')}<div class="two">${field('tax', 'Sales tax, %', { num: 1 })}${field('terms', 'Days to pay', { num: 1 })}${field('currency', 'Currency', { opts: ['USD', 'CAD', 'GBP', 'EUR', 'AUD', 'NZD'].map(x => [x, x]) })}</div>${field('note', 'Note on every invoice', { area: 1, ph: 'How to pay you' })}
+    ${field('scale', 'Inspection scoring', { opts: [['simple', 'Good, needs work, not done'], ['five', '1 to 5']] })}
+    ${window.SHINE ? `<div class="two">${field('gps', 'Check location when a timer starts', { opts: [['no', 'Off'], ['yes', 'On']] })}${d.gps === 'yes' ? field('radius', 'Allowed distance, meters', { num: 1 }) : ''}</div>${d.gps === 'yes' ? '<small>Open each job while you are at the site and tap “I’m at this site” once. Location is only read when a timer starts.</small>' : ''}` : ''}`, btn('s-save', 'Save', 'go')],
   invoice(d) {
     const i = D.invoices[d.id]; if (!i) return ['Invoice', '<p>This invoice was deleted.</p>']; const t = invTotal(i);
     return [`Invoice ${i.number}`, `${facts([['For', i.name], ['Address', i.address], ['Date', full(i.date)], ['Due', full(i.due)], ['Paid', i.paid && full(i.paid)]])}<div>${i.lines.map(l => `<div class="line"><span>${esc(l.text)}</span><span>${money(L.num(l.amount))}</span></div>`).join('')}${t.tax ? `<div class="line"><span>Tax, ${esc(i.tax)}%</span><span>${money(t.tax)}</span></div>` : ''}<div class="line"><strong>Total</strong><span><strong>${money(t.total)}</strong></span></div></div>
-    <div class="row">${i.paid ? btn('i-unpaid', 'Mark unpaid') : btn('i-paid', 'Mark paid', 'go')}${btn('i-pdf', 'Save PDF')}${btn('i-copy', 'Copy as text')}${btn('i-del', 'Delete', 'bad')}</div>`, btn('i-edit', 'Edit')];
+    <div class="row">${i.paid ? btn('i-unpaid', 'Mark unpaid') : btn('i-paid', 'Mark paid', 'go')}${btn('i-pdf', 'Save PDF')}${linkBtn(mail(i.email, `Invoice ${i.number} from ${conf().biz || 'us'}`, `Hello,\n\nInvoice ${i.number} for ${money(t.total)} is due ${full(i.due)}.\n\n${invLines(i).map(l => `${l[0]}: ${l[1]}`).join('\n')}\n\n${conf().note}`), 'Email')}${btn('i-copy', 'Copy as text')}${btn('i-del', 'Delete', 'bad')}</div>`, btn('i-edit', 'Edit')];
   },
   'invoice-edit': d => [`Edit invoice ${d.number}`, `${field('name', 'Bill to')}${field('address', 'Address')}<div class="two">${field('date', 'Date', { type: 'date' })}${field('due', 'Due', { type: 'date' })}${field('tax', 'Tax, %', { num: 1 })}</div><section><h3>Items</h3><ul class="areas">${d.lines.map((l, i) => `<li><label style="grid-column:1/-1">Description<input id="l-${i}-text" data-line="${i}" data-f="text" value="${esc(l.text)}"></label><label>Amount<input id="l-${i}-amount" data-line="${i}" data-f="amount" inputmode="decimal" value="${esc(l.amount)}"></label><span></span>${btn('line-del', '×', 'bad', `data-v="${i}" aria-label="Remove item" style="padding:0"`)}</li>`).join('')}</ul>${btn('line-add', 'Add item', 'txt')}</section>`, btn('i-save', 'Save', 'go')],
-  insp: d => ['Inspection', `<div class="two">${field('jobId', 'Site', { opts: list('jobs').sort((a, b) => a.name.localeCompare(b.name)).map(j => [j.id, j.name]) })}${field('date', 'Date', { type: 'date' })}</div><section>${d.items.map((x, i) => `<div class="grade"><span>${esc(x.t)}</span><div class="seg">${[['pass', 'Good'], ['fix', 'Needs work'], ['fail', 'Not done']].map(([k, n]) => btn('grade', n, '', `data-v="${i}" data-g="${k}" aria-pressed="${x.g === k}"`)).join('')}</div></div>`).join('')}</section><p><strong>Score: ${score(d)}</strong></p>${field('notes', 'Notes', { area: 1 })}${d.id ? btn('n-del', 'Delete', 'bad') : ''}`, btn('n-save', 'Save', 'go')],
+  insp: d => ['Inspection', `<div class="two">${field('jobId', 'Site', { opts: list('jobs').sort((a, b) => a.name.localeCompare(b.name)).map(j => [j.id, j.name]) })}${field('date', 'Date', { type: 'date' })}</div><section>${d.items.map((x, i) => `<div class="grade"><span>${esc(x.t)}</span><div class="seg${d.scale === 'five' ? ' five' : ''}">${(d.scale === 'five' ? ['1', '2', '3', '4', '5'].map(n => [n, n]) : [['pass', 'Good'], ['fix', 'Needs work'], ['fail', 'Not done']]).map(([k, n]) => btn('grade', n, '', `data-v="${i}" data-g="${k}" aria-pressed="${x.g === k}"`)).join('')}</div></div>`).join('')}</section><p><strong>Score: ${score(d)}</strong></p>${field('notes', 'Notes', { area: 1 })}
+    <section class="time"><h3>Photos</h3>${pics(d.photos, 'n-unpic')}<div>${btn('n-pic', 'Add photos')}</div></section>
+    ${L.poor(d.items).length && !d.followId ? `<section class="need"><label class="tick"><input type="checkbox" id="n-follow" data-k="follow"${d.follow !== false ? ' checked' : ''}><span>Schedule a visit to fix ${L.poor(d.items).length} ${L.poor(d.items).length === 1 ? 'item' : 'items'}</span></label>${field('followDate', 'On', { type: 'date' })}</section>` : d.followId ? '<p class="mute">A follow-up visit was scheduled.</p>' : ''}
+    <section class="time"><div class="row between"><h3>Signature</h3>${d.sign ? btn('n-unsign', 'Clear', 'txt') : ''}</div><canvas id="sign" width="900" height="300" aria-label="Sign here"></canvas>${field('signer', 'Signed by')}</section>
+    <div class="row">${btn('n-pdf', 'Report PDF')}${d.id ? btn('n-del', 'Delete', 'bad') : ''}</div>`, btn('n-save', 'Save', 'go')],
   import: importSheet,
 };
-const bidTotal = (p, d) => `<div class="sum"><p><b>${money(p.visit)}</b><small>a visit</small></p>${d.freq === 'once' ? '' : `<p><b>${money(p.month)}</b><small>a month, average</small></p>`}</div><small>${hrs(p.hours)} a visit. Costs you ${money(p.cost)}: labor ${money(p.labor)}, supplies ${money(p.supplies)}, overhead ${money(p.overhead)}. Leaves ${money(p.profit)}.</small>`;
+const areaMore = (a, i, u, jan) => `<div class="deep">${u === 'panes' ? '' : `<div class="two"><label>Length, ft<input id="a-${i}-len" data-area="${i}" data-f="len" inputmode="decimal" value="${esc(a.len)}"></label><label>Width, ft<input id="a-${i}-wid" data-area="${i}" data-f="wid" inputmode="decimal" value="${esc(a.wid)}"></label>${jan ? `<label>Floor<select id="a-${i}-floor" data-area="${i}" data-f="floor"><option value="">Not set</option>${CATALOG.FLOORS.map(f => `<option${f === a.floor ? ' selected' : ''}>${f}</option>`).join('')}</select></label>${/estroom|Locker/.test(a.type) ? `<label>Toilets, sinks and urinals<input id="a-${i}-fixtures" data-area="${i}" data-f="fixtures" inputmode="numeric" value="${esc(a.fixtures)}" placeholder="Optional"></label>` : ''}` : ''}</div>${/estroom|Locker/.test(a.type) && jan ? '<small>If you count fixtures, time is worked out at 3 minutes each instead of by size.</small>' : ''}`}<strong>Tasks</strong>${(a.tasks || []).map((t, k) => `<div class="task"><input id="k-${i}-${k}-t" data-task="${i}:${k}" data-f="t" value="${esc(t.t)}" aria-label="Task"><select id="k-${i}-${k}-f" data-task="${i}:${k}" data-f="f" aria-label="How often">${Object.entries(CATALOG.WHEN).map(([v, n]) => `<option value="${v}"${t.f === v ? ' selected' : ''}>${n}</option>`).join('')}</select>${btn('task-del', '×', 'bad', `data-v="${i}:${k}" aria-label="Remove task" style="padding:0"`)}</div>`).join('')}${btn('task-add', 'Add task', 'txt', `data-v="${i}"`)}</div>`;
+const bidTotal = (p, d) => `<div class="sum"><p><b>${money(p.visit)}</b><small>a visit</small></p>${d.freq === 'once' ? '' : `<p><b>${money(p.month)}</b><small>a month, average</small></p>`}</div><small>${hrs(p.hours)} a visit. Costs you ${money(p.cost)}: labor ${money(p.labor)}, supplies ${money(p.supplies)}, overhead ${money(p.overhead)}${p.other ? `, other ${money(p.other)}` : ''}. ${p.profit < 0 ? `You would lose ${money(-p.profit)} a visit.` : `Leaves ${money(p.profit)}${p.visit ? `, a ${Math.round(p.profit / p.visit * 100)}% margin` : ''}.`}${L.num(d.fixed) ? ` The suggested price is ${money(p.suggested)}.` : ''}</small>`;
+const fill = (t, d) => { const c = conf(), m = { customer: d.name || 'your building', contact: d.contact || 'there', business: c.biz || 'Our team', building: (bidKind(d) || 'building').toLowerCase(), days: L.num(c.terms) }; return String(t || '').replace(/\{(\w+)\}/g, (x, k) => m[k] ?? x); };
+// Signature pad: the drawing is kept in the form, so it survives the sheet being redrawn.
+function initSign() {
+  const c = $('#sign'); if (!c) return; const x = c.getContext('2d'), d = S.sheet.d; x.fillStyle = '#fff'; x.fillRect(0, 0, 900, 300);
+  if (isPic(d.sign)) { const i = new Image(); i.onload = () => x.drawImage(i, 0, 0); i.src = d.sign; }
+  x.lineWidth = 5; x.lineCap = x.lineJoin = 'round'; x.strokeStyle = '#10163a'; let on = false;
+  const at = e => { const b = c.getBoundingClientRect(); return [(e.clientX - b.left) / b.width * 900, (e.clientY - b.top) / b.height * 300]; };
+  c.onpointerdown = e => { on = true; try { c.setPointerCapture(e.pointerId); } catch {} x.beginPath(); x.moveTo(...at(e)); };
+  c.onpointermove = e => { if (on) { x.lineTo(...at(e)); x.stroke(); } };
+  c.onpointerup = c.onpointercancel = () => { if (on) { on = false; d.sign = c.toDataURL('image/png'); } };
+}
 
 // ---------- import ----------
 let lastPdf = null;
@@ -383,7 +480,8 @@ async function pdf(kind, name, to, lines, o) {
   const clean = s => String(s ?? '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/[\u00a0\u202f]/g, ' ');
   let y = 0; const text = (s, x, size = 11, bold, opt = {}) => { doc.setFont('helvetica', bold ? 'bold' : 'normal').setFontSize(size); const a = doc.splitTextToSize(clean(s), opt.w || W - 2 * M); for (const l of a) { if (y > H - 60) { doc.addPage(); doc.setTextColor(16, 22, 58); y = 60; } doc.text(l, x, y, opt.right ? { align: 'right' } : {}); y += size * 1.35; } };
   doc.setFillColor(27, 63, 214).rect(0, 0, W, 104, 'F').setFillColor(255, 212, 46).rect(0, 104, W, 6, 'F').setTextColor(255);
-  y = 50; text(c.biz || 'Your business', M, 22, 1, { w: W * .55 }); y = Math.max(y, 74); text([c.phone, c.email].filter(Boolean).join('   '), M, 10);
+  if (isPic(c.logo)) try { const g = doc.getImageProperties(c.logo), k = Math.min(110 / g.width, 56 / g.height); doc.addImage(c.logo, W / 2 - 20, 24, g.width * k, g.height * k); } catch {}
+  y = 50; text(c.biz || 'Your business', M, 22, 1, { w: isPic(c.logo) ? W * .36 : W * .55 }); y = Math.max(y, 74); text([c.phone, c.email].filter(Boolean).join('   '), M, 10);
   y = 50; text(kind, W - M, 18, 1, { right: 1, w: W * .35 }); text(name, W - M, 10, 0, { right: 1, w: W * .35 });
   doc.setTextColor(16, 22, 58); y = 144; if (c.address) { text(c.address, M, 10); y += 8; }
   to.filter(Boolean).forEach((t, i) => text(t, M, i ? 11 : 14, !i)); y += 16;
@@ -391,12 +489,75 @@ async function pdf(kind, name, to, lines, o) {
   if (o?.note) { y += 14; text(o.note, M, 11); }
   saveFile(o.file.replace(/[^\w\- ]/g, '') + '.pdf', doc.output('blob'));
 }
+// Longer documents: flowing text with headings, page breaks and pictures.
+async function paper() {
+  await load('https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js');
+  const c = conf(), doc = new jspdf.jsPDF({ unit: 'pt', format: ['USD', 'CAD'].includes(c.currency) ? 'letter' : 'a4' }), W = doc.internal.pageSize.getWidth(), H = doc.internal.pageSize.getHeight(), M = 54, ink = () => doc.setTextColor(16, 22, 58);
+  const clean = s => String(s ?? '').replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/[\u2013\u2014]/g, '-').replace(/[\u00a0\u202f]/g, ' ');
+  const P = { doc, W, H, M, y: 0, page() { doc.addPage(); ink(); P.y = 72; }, need(h) { if (P.y + h > H - 60) P.page(); },
+    text(s, o = {}) { const z = o.size || 11; doc.setFont('helvetica', o.bold ? 'bold' : 'normal'); doc.setFontSize(z); for (const part of clean(s).split('\n')) { if (!part) { P.y += z * .8; continue; } for (const l of doc.splitTextToSize(part, o.w || W - 2 * M - (o.in || 0))) { P.need(z); doc.setFont('helvetica', o.bold ? 'bold' : 'normal'); doc.setFontSize(z); doc.text(l, M + (o.in || 0), P.y); P.y += z * 1.45; } } },
+    head(s, size = 18) { P.need(70); P.y += size > 14 ? 22 : 10; P.text(s, { size, bold: 1 }); P.y += 4; },
+    row(cells, widths, bold) { doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(10.5); const L1 = cells.map((t, i) => doc.splitTextToSize(clean(t), widths[i] - 8)), h = Math.max(...L1.map(l => l.length)) * 14; P.need(h + 6); doc.setFont('helvetica', bold ? 'bold' : 'normal'); doc.setFontSize(10.5); let x = M; L1.forEach((l, i) => { l.forEach((t, k) => i ? doc.text(t, x + widths[i], P.y + k * 14, { align: 'right' }) : doc.text(t, x, P.y + k * 14)); x += widths[i]; }); P.y += h; doc.setDrawColor(223, 226, 240).line(M, P.y - 6, W - M, P.y - 6); P.y += 9; },
+    pic(data, w, h, x = M) { if (!isPic(data)) return 0; try { const g = doc.getImageProperties(data), k = Math.min(w / g.width, h / g.height); doc.addImage(data, x, P.y, g.width * k, g.height * k); return g.height * k; } catch { return 0; } },
+    band(title, sub) { doc.setFillColor(27, 63, 214).rect(0, 0, W, 96, 'F').setFillColor(255, 212, 46).rect(0, 96, W, 6, 'F').setTextColor(255); P.y = 46; P.text(title, { size: 22, bold: 1 }); P.y = 72; P.text(sub, { size: 11 }); ink(); P.y = 136; },
+    save(name) { return saveFile(clean(name).replace(/[^\w\- ]/g, '').trim() + '.pdf', doc.output('blob')); } };
+  ink(); return P;
+}
+const pdfTry = fn => async (...a) => { try { await fn(...a); } catch (e) { toast('The PDF could not be made. Check your connection and try again.'); } };
+const fetchPhoto = async id => { photo(id); await asked[id]; return D.photos[id]?.data || ''; };
+const proposalPdf = pdfTry(async d => {
+  const c = conf(), p = L.price(d), P = await paper(), { doc, W, H, M } = P, extra = []; for (const a of c.attach || []) extra.push(await fetchPhoto(a.id));
+  doc.setFillColor(27, 63, 214).rect(0, 0, W, H, 'F').setFillColor(255, 212, 46).rect(0, H - 150, W, 150, 'F').setTextColor(255);
+  if (isPic(c.logo)) { doc.setFillColor(255, 255, 255).roundedRect(M, 60, 180, 100, 10, 10, 'F'); P.y = 72; P.pic(c.logo, 156, 76, M + 12); }
+  P.y = H * .42; P.text('Cleaning proposal', { size: 38, bold: 1 }); P.y += 4; P.text(`for ${d.name || 'your building'}`, { size: 20 }); if (d.address) P.text(d.address, { size: 12 }); P.y += 10; P.text(full(L.today()), { size: 12 });
+  doc.setTextColor(16, 22, 58); P.y = H - 100; P.text(c.biz || 'Your business', { size: 16, bold: 1 }); P.text([c.phone, c.email].filter(Boolean).join('   '), { size: 11 });
+  P.page(); if (c.letter) { P.text(fill(c.letter, d)); P.page(); }
+  P.head('What we will clean', 22); P.text([bidKind(d), repeat({ freq: d.freq, days: d.days || [] })].filter(Boolean).join(', ')); P.y += 8;
+  for (const a of d.areas) {
+    if (!L.num(a.sqft) && !L.num(a.fixtures)) continue;
+    P.head(a.type, 13); P.text([L.num(a.sqft) ? `${L.num(a.sqft).toLocaleString()} ${unit(d)}` : '', a.floor ? `${a.floor.toLowerCase()} floor` : ''].filter(Boolean).join(', '), { size: 10 }); P.y += 2;
+    for (const [k, n] of Object.entries(CATALOG.WHEN)) { const t = (a.tasks || []).filter(x => x.f === k && x.t.trim()); if (t.length) P.text(`${d.freq === 'once' && k === 'visit' ? 'Included' : n}: ${t.map(x => x.t.trim()).join('; ')}.`, { size: 10.5, in: 10 }); }
+  }
+  if (d.notes) { P.head('Notes', 13); P.text(d.notes); }
+  P.head('Price', 22); const w = [W - 2 * M - 150, 150]; P.row(['Each visit', money(p.visit)], w, d.freq === 'once'); if (d.freq !== 'once') P.row([`Average per month, ${L.cents(p.per)} visits`, money(p.month)], w, 1); if (L.num(c.tax)) P.text(`Sales tax of ${c.tax}% is added where it applies.`, { size: 10 });
+  if (c.agree) { P.head('Terms', 16); for (const t of fill(c.agree, d).split('\n')) if (t.trim()) P.text('-  ' + t.trim(), { size: 10.5 }); }
+  P.need(130); P.y += 50; doc.setDrawColor(16, 22, 58); for (const [x, t] of [[M, d.name || 'Customer'], [W / 2 + 10, c.biz || 'Your business']]) { doc.line(x, P.y, x + W / 2 - M - 20, P.y); doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.text(t.slice(0, 40), x, P.y + 15); doc.text('Signature and date', x, P.y + 29); }
+  for (const x of extra) if (x) { doc.addPage(); P.y = 36; P.pic(x, W - 72, H - 72, 36); }
+  await P.save(`Proposal ${d.name || ''}`);
+});
+const worksheetPdf = pdfTry(async d => {
+  const p = L.price(d), P = await paper(), w = P.W - 2 * P.M, q = [w * .34, w * .17, w * .17, w * .16, w * .16];
+  P.band(d.name || 'Bid worksheet', `For your own use. ${[bidKind(d), repeat({ freq: d.freq, days: d.days || [] })].filter(Boolean).join(', ')}`);
+  P.head('Measurements and time', 15); P.row(['Area', 'Size', 'Floor', 'Per hour', 'Hours'], q, 1);
+  for (const a of d.areas) P.row([a.type, `${L.num(a.sqft).toLocaleString()}`, a.floor || '-', L.num(a.fixtures) ? `${a.fixtures} fixtures` : L.num(a.rate).toLocaleString(), L.areaHours(a).toFixed(2)], q);
+  if (L.num(d.extraHours)) P.row(['Extra time', '', '', '', L.num(d.extraHours).toFixed(2)], q); P.row(['Total', p.sqft.toLocaleString(), '', '', p.hours.toFixed(2)], q, 1);
+  P.head('Cost of each visit', 15); const e = [w * .7, w * .3]; for (const [a, b, z] of [['Labor', p.labor], ['Supplies', p.supplies], ['Overhead', p.overhead], ['Other', p.other], ['Total cost', p.cost, 1], ['Suggested price', p.suggested], ['Price', p.visit, 1], ['Profit', p.profit], ...(d.freq === 'once' ? [] : [['Average price a month', p.month, 1], ['Average hours a month', null]])]) P.row([a, b === null ? (p.hours * p.per).toFixed(1) : money(b)], e, z);
+  P.head('Job specification', 15); for (const a of d.areas) if (a.tasks?.length) { P.text(a.type, { bold: 1 }); for (const t of a.tasks) P.text(`${t.t} (${(CATALOG.WHEN[t.f] || '').toLowerCase()})`, { size: 10, in: 10 }); P.y += 5; }
+  if (d.own) { P.head('Private notes', 15); P.text(d.own); } await P.save(`Worksheet ${d.name || ''}`);
+});
+const inspPdf = pdfTry(async d => {
+  const P = await paper(), w = P.W - 2 * P.M, G = { pass: 'Good', fix: 'Needs work', fail: 'Not done' }; const ph = []; for (const id of d.photos || []) ph.push(await fetchPhoto(id));
+  P.band('Inspection report', `${D.jobs[d.jobId]?.name || d.name}, ${full(d.date)}`); P.text(`Score: ${score(d)}`, { size: 20, bold: 1 }); P.y += 8;
+  for (const x of d.items) if (x.g) P.row([x.t, G[x.g] || `${x.g} of 5`], [w * .78, w * .22]);
+  if (d.notes) { P.head('Notes', 14); P.text(d.notes); }
+  for (const x of ph) if (x) { P.need(270); P.y += 6; P.y += P.pic(x, w, 250) + 10; }
+  if (isPic(d.sign)) { P.need(130); P.head('Signature', 14); P.y += P.pic(d.sign, 260, 90) + 14; if (d.signer) P.text(d.signer); }
+  await P.save(`Inspection ${D.jobs[d.jobId]?.name || d.name || ''} ${d.date}`);
+});
 const invLines = i => { const t = invTotal(i); return [...i.lines.map(l => [l.text, money(L.num(l.amount))]), ...(t.tax ? [[`Tax, ${i.tax}%`, money(t.tax)]] : []), ['Total', money(t.total), 1]]; };
 
 // ---------- actions ----------
 const blankJob = () => ({ name: '', contact: '', phone: '', email: '', address: '', price: '', billing: 'visit', freq: 'weekly', days: [L.dow(S.day)], start: S.tab === 'schedule' ? S.day : L.today(), end: '', time: '', hours: '', sqft: '', crew: '', tasks: '', notes: '', status: 'active' });
 const editJob = j => open('job-edit', { ...blankJob(), ...JSON.parse(JSON.stringify(j)), tasks: (j.tasks || []).join('\n') });
-const blankBid = () => { const last = list('bids').sort((a, z) => (z.created || '').localeCompare(a.created || ''))[0] || {}; return { name: '', address: '', status: 'draft', areas: [{ type: 'Open office', sqft: '', rate: L.RATES['Open office'] }], freq: 'weekly', days: [1], extraHours: '', wage: last.wage || 18, payroll: last.payroll ?? 10, supplies: last.supplies ?? 5, overhead: last.overhead ?? 15, margin: last.margin ?? 20, minimum: last.minimum ?? '', notes: '' }; };
+const blankBid = () => { const last = list('bids').sort((a, z) => (z.created || '').localeCompare(a.created || ''))[0] || {}; return { service: 'janitorial', building: '', total: '', name: '', contact: '', phone: '', email: '', address: '', status: 'draft', areas: [], freq: 'weekly', days: [1], extraHours: '', wage: last.wage || 18, payroll: last.payroll ?? 10, supplies: last.supplies ?? 5, overhead: last.overhead ?? 15, margin: last.margin ?? 20, minimum: last.minimum ?? '', other: '', fixed: '', followUp: '', notes: '', own: '' }; };
+// Load the usual areas for this kind of work and building, spreading the total size across them.
+function fillBid() {
+  const d = S.sheet.d, old = d.areas; if (svc(d) === 'janitorial' && !d.building) return drawSheet();
+  d.areas = CATALOG.areas(svc(d), d.building, L.num(d.total)); drawSheet();
+  if (old.some(a => a.mine)) toast('Areas replaced.', () => { if (S.sheet?.d === d) { d.areas = old; drawSheet(); } });
+}
+const stopAll = r => { const e = L.entries(r); return e.some(x => !x.stop) ? { log: e.map(x => x.stop ? x : { ...x, stop: new Date().toISOString() }), start: undefined, stop: undefined } : {}; };
+const setLog = (id, fn) => setVisit(id, { log: fn(L.entries(findVisit(id).rec).map(e => ({ ...e }))), start: undefined, stop: undefined });
 const saveBid = async () => { const d = S.sheet.d, id = d.id || newId(), o = { ...d, id, created: d.created || new Date().toISOString() }; if (!await put('bids', o)) return null; S.sheet && (S.sheet.d = { ...o }, base = JSON.stringify(S.sheet.d)); return o; };
 async function setVisit(id, ch, msg) {
   const v = findVisit(id), old = D.visits[id], o = { ...v.rec, ...ch, id }; for (const k in o) if (o[k] === undefined) delete o[k];
@@ -404,11 +565,13 @@ async function setVisit(id, ch, msg) {
   const p = put('visits', o); if (S.sheet?.kind === 'visit') drawSheet();
   if (await p && msg) toast(msg, () => old ? put('visits', old) : del('visits', id));
 }
-const doneCh = (v, note) => ({ status: 'done', price: v.rec.price ?? v.job.price, billing: v.job.billing, doneAt: new Date().toISOString(), ...(v.rec.start && !v.rec.stop ? { stop: new Date().toISOString() } : {}), ...(note !== undefined ? { note } : {}) });
+const doneCh = (v, note) => ({ status: 'done', price: v.rec.price ?? v.job.price, billing: v.job.billing, doneAt: new Date().toISOString(), ...stopAll(v.rec), ...(note !== undefined ? { note } : {}) });
 function makeInvoice(x, number) { const c = conf(), j = x.job, now = L.today(); return { id: newId(), number, jobId: j.id, name: j.name, address: j.address, email: j.email, date: now, due: L.add(now, L.num(c.terms)), tax: L.num(c.tax), lines: x.lines, paid: '' }; }
 const nextNo = () => Math.max(1000, ...list('invoices').map(i => +i.number || 0)) + 1;
 const undoDel = async (c, id, msg) => { const o = D[c][id]; close(); if (await del(c, id)) toast(msg, () => put(c, o)); };
 const V = () => S.sheet.d.id;
+const picFail = e => toast(e?.code === 'permission-denied' ? 'Photos aren’t switched on yet. Publish the updated security rules in Firebase.' : 'That photo could not be saved. Try again.');
+async function storePics(files) { const ids = []; toast('Saving photos…'); for (const f of files.slice(0, 10)) try { ids.push(await addPhoto(await shrink(f))); } catch (e) { picFail(e); return ids; } toast(ids.length === 1 ? 'Photo saved.' : `${ids.length} photos saved.`); return ids; }
 const A = {
   tab(b) { S.tab = b.dataset.v; draw(); scrollTo(0, 0); if (S.tab !== 'schedule') return; S.day = S.day || L.today(); },
   day(b) { S.day = b.dataset.v; draw(); }, week(b) { S.day = L.add(S.day, +b.dataset.v); draw(); },
@@ -419,7 +582,28 @@ const A = {
   visit(b) { open('visit', { id: b.dataset.id }); },
   'v-done'() { setVisit(V(), doneCh(findVisit(V()), S.sheet.d.note)); }, 'v-reopen'() { setVisit(V(), { status: undefined, doneAt: undefined }); },
   'v-skip'() { setVisit(V(), { status: 'skipped' }); },
-  'v-start'() { setVisit(V(), { start: new Date().toISOString(), stop: undefined }); }, 'v-stop'() { setVisit(V(), { stop: new Date().toISOString() }); },
+  view(b) { S.view = b.dataset.v; draw(); }, who(b) { S.who = S.who === b.dataset.v ? '' : b.dataset.v; draw(); },
+  async 'v-start'() {
+    const id = V(), j = findVisit(id).job, who = S.sheet.d.who ?? (onJob(j)[0]?.name || ''), at = new Date().toISOString();
+    setLog(id, l => [...l, { who, start: at }]);
+    if (!gpsOn() || !j.loc) return;
+    try { const p = await locate(), dist = L.meters(p, j.loc), off = dist - Math.min(p.acc, 200) > L.num(conf().radius); await setLog(id, l => l.map(e => e.start === at && e.who === who ? { ...e, dist, off } : e)); if (off) toast(`Started ${dist.toLocaleString()} m from the site.`); } catch { toast('Timer started. The location could not be checked.'); }
+  },
+  'v-stop'(b) { setLog(V(), l => (l[+b.dataset.v].stop = new Date().toISOString(), l)); }, 'v-untime'(b) { const id = V(), old = D.visits[id]; setLog(id, l => l.filter((_, i) => i !== +b.dataset.v)); toast('Time removed.', () => put('visits', old)); },
+  'v-pic'() { const id = V(); pick(async fs => { const ids = await storePics(fs); if (ids.length) await setVisit(id, { photos: [...(findVisit(id).rec.photos || []), ...ids] }); }, { many: 1 }); },
+  'v-unpic'(b) { const id = V(), k = b.dataset.v; setVisit(id, { photos: (findVisit(id).rec.photos || []).filter(x => x !== k) }); dropPhotos([k]); },
+  'n-pic'() { const d = S.sheet.d; pick(async fs => { const ids = await storePics(fs); d.photos = [...(d.photos || []), ...ids]; if (S.sheet?.d === d) drawSheet(); }, { many: 1 }); },
+  'n-unpic'(b) { const d = S.sheet.d; d.photos = d.photos.filter(x => x !== b.dataset.v); drawSheet(); }, 'n-unsign'() { S.sheet.d.sign = ''; drawSheet(); }, 'n-pdf'() { inspPdf(S.sheet.d); },
+  async 'j-loc'() { const j = D.jobs[V()]; toast('Finding where you are…'); try { const p = await locate(); if (p.acc > 200) return toast('Your location isn’t exact enough here. Try again outside.'); await put('jobs', { ...D.jobs[j.id], loc: { lat: p.lat, lng: p.lng } }); drawSheet(); toast('Site location saved.'); } catch { toast('Location is blocked. Allow it for Shinebook in your device settings.'); } },
+  'j-crew'(b) { const d = S.sheet.d, n = b.dataset.v, l = (d.crew || '').split(',').map(x => x.trim()).filter(Boolean); d.crew = (l.includes(n) ? l.filter(x => x !== n) : [...l, n]).join(', '); drawSheet(); },
+  crew() { open('crew', { people: people().length ? JSON.parse(JSON.stringify(people())) : [{ id: newId(), name: '', phone: '', wage: '' }] }); }, 'crew-add'() { S.sheet.d.people.push({ id: newId(), name: '', phone: '', wage: '' }); drawSheet(); }, 'crew-del'(b) { S.sheet.d.people.splice(+b.dataset.v, 1); drawSheet(); },
+  async 'crew-save'() { const l = S.sheet.d.people.map(p => ({ ...p, name: p.name.trim() })).filter(p => p.name); if (new Set(l.map(p => p.name.toLowerCase())).size < l.length) return toast('Two people have the same name. Add an initial.'); if (await put('settings', { id: 'crew', people: l })) { close(); toast('Crew saved.'); } },
+  times() { open('times', { from: L.weekStart(L.today()) }); }, 't-week'(b) { S.sheet.d.from = L.add(S.sheet.d.from, +b.dataset.v); drawSheet(); },
+  't-csv'() { const f = S.sheet.d.from; saveFile(`Timesheet ${f}.csv`, '\uFEFF' + L.csv([['Name', 'Date', 'Job', 'Start', 'Stop', 'Hours', 'Wage', 'Pay'], ...L.timesheet(D.visits, people(), f).flatMap(r => r.items.sort((a, z) => a.start.localeCompare(z.start)).map(e => [r.who, e.day, D.jobs[e.jobId]?.name || '', hm(e.start), hm(e.stop), L.span(e).toFixed(2), r.wage || '', r.wage ? L.cents(L.span(e) * r.wage) : '']))])); },
+  proposal() { open('proposal', JSON.parse(JSON.stringify(conf()))); }, 'att-del'(b) { S.sheet.d.attach.splice(+b.dataset.v, 1); drawSheet(); },
+  'att-add'() { const d = S.sheet.d; pick(async ([f]) => { try { let data; if (/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)) { const doc = await openPdf(f), pg = await doc.getPage(1), v = pg.getViewport({ scale: 1 }), vp = pg.getViewport({ scale: 1400 / Math.max(v.width, v.height) }), cv = document.createElement('canvas'); cv.width = vp.width; cv.height = vp.height; await pg.render({ canvasContext: cv.getContext('2d'), viewport: vp }).promise; f = Object.assign(await new Promise(r => cv.toBlob(r, 'image/png')), { label: f.name }); doc.destroy(); } data = await shrink(f, 1400, 230000); d.attach.push({ id: await addPhoto(data), name: f.label || f.name || 'Page' }); if (S.sheet?.d === d) drawSheet(); } catch (e) { picFail(e); } }, { accept: 'image/*,application/pdf' }); },
+  logo() { const d = S.sheet.d; pick(async ([f]) => { try { d.logo = await shrink(f, 420, 120000, 'image/png'); if (S.sheet?.d === d) drawSheet(); } catch { toast('That picture could not be opened.'); } }); }, 'logo-del'() { S.sheet.d.logo = ''; drawSheet(); },
+  invcsv() { saveFile('Shinebook invoices.csv', '\uFEFF' + L.csv([['InvoiceNo', 'Customer', 'InvoiceDate', 'DueDate', 'Description', 'Amount', 'TaxPercent', 'Paid'], ...list('invoices').sort((a, z) => a.number - z.number).flatMap(i => i.lines.map(l => [i.number, i.name, i.date, i.due, l.text, L.num(l.amount), i.tax || 0, i.paid || '']))])); },
   async 'v-note'() { await setVisit(V(), { note: S.sheet.d.note ?? findVisit(V()).rec.note ?? '' }); toast('Notes saved.'); },
   'v-task'(b) { const v = findVisit(V()), t = v.job.tasks[+b.dataset.v], k = new Set(v.rec.ticks || []); b.checked ? k.add(t) : k.delete(t); setVisit(V(), { ticks: [...k] }); },
   'add-visit'() { editJob({ freq: 'once', start: S.day, days: [] }); }, 'new-job'() { editJob({}); },
@@ -437,10 +621,13 @@ const A = {
   },
   dayp(b) { const d = S.sheet.d, n = +b.dataset.v; d.days = d.days.includes(n) ? d.days.filter(x => x !== n) : [...d.days, n].sort(); drawSheet(); },
   'new-bid'() { open('bid', blankBid()); }, bid(b) { open('bid', JSON.parse(JSON.stringify(D.bids[b.dataset.id]))); },
-  'area-add'() { S.sheet.d.areas.push({ type: 'Restrooms', sqft: '', rate: L.RATES.Restrooms }); drawSheet(); }, 'area-del'(b) { S.sheet.d.areas.splice(+b.dataset.v, 1); drawSheet(); },
+  'area-add'() { const d = S.sheet.d; d.areas.push({ ...CATALOG.area(svc(d), Object.keys(CATALOG.rates(svc(d)))[0]), mine: 1 }); drawSheet(); }, 'area-open'(b) { const a = S.sheet.d.areas[+b.dataset.v]; a.open = !a.open; drawSheet(); }, 'b-fill'() { fillBid(); },
+  'task-add'(b) { (S.sheet.d.areas[+b.dataset.v].tasks ||= []).push({ t: '', f: 'visit' }); drawSheet(); }, 'task-del'(b) { const [i, k] = b.dataset.v.split(':'); S.sheet.d.areas[i].tasks.splice(k, 1); drawSheet(); },
+  'wage-open'() { S.sheet.d.wages = [{ wage: S.sheet.d.wage, hours: 1 }, { wage: '', hours: 1 }]; drawSheet(); }, 'wage-add'() { S.sheet.d.wages.push({ wage: '', hours: 1 }); drawSheet(); }, 'wage-del'(b) { const d = S.sheet.d; d.wages.splice(+b.dataset.v, 1); if (!d.wages.length) delete d.wages; else d.wage = L.avgWage(d.wages); drawSheet(); },
+  'b-dup'() { const { id, created, ...b } = JSON.parse(JSON.stringify(S.sheet.d)); open('bid', { ...b, name: b.name + ' (copy)', status: 'draft', followUp: '', sent: '' }); toast('This is a copy. Save it to keep it.'); }, 'b-sheet'() { worksheetPdf(S.sheet.d); }, 'area-del'(b) { S.sheet.d.areas.splice(+b.dataset.v, 1); drawSheet(); },
   async 'b-save'() { if (await saveBid()) { close(); toast('Bid saved.'); } }, 'b-del'() { undoDel('bids', V(), 'Bid deleted.'); },
-  'b-pdf'() { const d = S.sheet.d, p = L.price(d); pdf('Proposal', full(L.today()), [d.name || 'Customer', d.address], [...d.areas.filter(a => L.num(a.sqft)).map(a => [a.type, L.num(a.sqft).toLocaleString() + ' sq ft']), ['Service', repeat({ freq: d.freq, days: d.days })], ['Price per visit', money(p.visit), 1], ...(d.freq === 'once' ? [] : [['Average price per month', money(p.month), 1]])], { note: d.notes, file: `Proposal ${d.name || ''}` }); },
-  async 'b-job'() { const d = S.sheet.d; d.status = 'won'; const b = await saveBid(); if (!b) return; const p = L.price(b); editJob({ name: b.name, address: b.address, freq: b.freq, days: b.days, price: b.freq === 'once' ? p.visit : p.month, billing: b.freq === 'once' ? 'visit' : 'month', hours: L.cents(p.hours), sqft: p.sqft, notes: b.notes }); },
+  'b-pdf'() { proposalPdf(S.sheet.d); },
+  async 'b-job'() { const d = S.sheet.d; d.status = 'won'; const b = await saveBid(); if (!b) return; const p = L.price(b); editJob({ name: b.name, address: b.address, contact: b.contact || '', phone: b.phone || '', email: b.email || '', building: b.building || '', bidId: b.id, tasks: b.areas.flatMap(a => (a.tasks || []).filter(t => t.f === 'visit' && t.t.trim()).map(t => `${a.type}: ${t.t.trim()}`)), freq: b.freq, days: b.days, price: b.freq === 'once' ? p.visit : p.month, billing: b.freq === 'once' ? 'visit' : 'month', hours: L.cents(p.hours), sqft: p.sqft, notes: b.notes }); },
   async 'inv-make'(b) { const x = unbilled().find(x => x.job.id === b.dataset.id); if (!x) return; const i = makeInvoice(x, nextNo()); if (await put('invoices', i)) open('invoice', { id: i.id }); },
   async 'inv-all'(b) { b.disabled = true; let n = 0; for (const x of unbilled()) if (await put('invoices', makeInvoice(x, nextNo()))) n++; toast(`${n} invoices created.`); },
   invoice(b) { open('invoice', { id: b.dataset.id }); },
@@ -450,12 +637,17 @@ const A = {
   'i-copy'() { const i = D.invoices[V()], c = conf(); copy([c.biz, `Invoice ${i.number} for ${i.name}`, `Due ${full(i.due)}`, '', ...invLines(i).map(l => `${l[0]}: ${l[1]}`), '', c.note].join('\n').trim()); },
   'line-add'() { S.sheet.d.lines.push({ text: '', amount: '' }); drawSheet(); }, 'line-del'(b) { S.sheet.d.lines.splice(+b.dataset.v, 1); drawSheet(); },
   async 'i-save'() { const d = S.sheet.d; if (!L.isISO(d.date) || !L.isISO(d.due)) return toast('Choose both dates.'); if (await put('invoices', { ...d, tax: L.num(d.tax), lines: d.lines.filter(l => l.text || l.amount).map(l => ({ ...l, amount: L.num(l.amount) })) })) open('invoice', { id: d.id }); },
-  'new-insp'(b) { const j = D.jobs[b.dataset.id] || list('jobs').filter(j => j.status === 'active').sort((a, z) => a.name.localeCompare(z.name))[0]; open('insp', { jobId: j.id, name: j.name, date: L.today(), items: inspItems(j), notes: '' }); },
+  'new-insp'(b) { const j = D.jobs[b.dataset.id] || list('jobs').filter(j => j.status === 'active').sort((a, z) => a.name.localeCompare(z.name))[0]; open('insp', { jobId: j.id, name: j.name, date: L.today(), items: inspItems(j), notes: '', scale: conf().scale, photos: [], followDate: L.add(L.today(), 1) }); },
   insp(b) { open('insp', JSON.parse(JSON.stringify(D.inspections[b.dataset.id]))); },
   grade(b) { const x = S.sheet.d.items[+b.dataset.v]; x.g = x.g === b.dataset.g ? '' : b.dataset.g; drawSheet(); },
-  async 'n-save'() { const d = S.sheet.d; if (!L.isISO(d.date)) return toast('Choose a date.'); if (!d.items.some(x => x.g)) return toast('Score at least one item first.'); if (await put('inspections', { ...d, id: d.id || newId(), name: D.jobs[d.jobId]?.name || d.name })) { close(); toast('Inspection saved.'); } },
+  async 'n-save'(b) {
+    const d = S.sheet.d; if (!L.isISO(d.date)) return toast('Choose a date.'); if (!d.items.some(x => x.g)) return toast('Score at least one item first.');
+    b.disabled = true; const site = D.jobs[d.jobId], poor = L.poor(d.items), o = { ...d, id: d.id || newId(), name: site?.name || d.name }; let extra = '';
+    if (poor.length && !d.followId && d.follow !== false && L.isISO(d.followDate) && site) { const j = { ...blankJob(), id: newId(), name: `${site.name}: fix list`, contact: site.contact || '', phone: site.phone || '', email: site.email || '', address: site.address || '', crew: site.crew || '', ...(site.loc ? { loc: site.loc } : {}), price: 0, hours: 0, sqft: 0, freq: 'once', days: [], start: d.followDate, tasks: poor.map(x => x.t), notes: `From the inspection on ${full(d.date)}. ${d.notes || ''}`.trim(), parentId: site.id }; if (await put('jobs', j)) { o.followId = j.id; extra = ` A follow-up visit is set for ${nice(d.followDate)}.`; } }
+    if (await put('inspections', o)) { close(); toast('Inspection saved.' + extra); } else b.disabled = false;
+  },
   'n-del'() { undoDel('inspections', V(), 'Inspection deleted.'); },
-  settings() { open('settings', conf()); }, async 's-save'() { const d = S.sheet.d; if (await put('settings', { ...d, tax: L.num(d.tax), terms: L.num(d.terms), id: 'main' })) { close(); toast('Details saved.'); } },
+  settings() { open('settings', JSON.parse(JSON.stringify(conf()))); }, async 's-save'() { const d = S.sheet.d; if (await put('settings', { ...d, tax: L.num(d.tax), terms: L.num(d.terms), radius: L.num(d.radius) || 200, id: 'main' })) { close(); toast('Details saved.'); } },
   import() { lastPdf = null; open('import', {}); }, 'imp-reread'() { const p = lastPdf; lastPdf = null; pdfByClaude(p); }, devices() { window.SHINE.devices(); }, 'imp-file'() { $('#f-table').click(); }, 'imp-shots'() { $('#f-shots').click(); }, 'imp-stop'() { ctl?.abort(); },
   'imp-paste'() { const t = S.sheet.d.paste || ''; if (!t.trim()) return toast('Paste your list first.'); if (readTable(L.parseTable(t))) return; if (sample) askClaude(t); else { S.sheet.d.err = 'Start with a heading row naming each column, such as Name, Address, Price.'; drawSheet(); } },
   'imp-map'() { const { rows, map } = S.sheet.d; reviewJobs(rows.map(r => { const o = {}; map.forEach((k, i) => { if (k && r[i]) o[k] = o[k] ? o[k] + ' ' + r[i] : r[i]; }); return o; })); },
@@ -467,10 +659,14 @@ const A = {
     catch (e) { const saved = new Set(rows.filter(r => D.jobs[r[1].id]).map(r => L.key(r[1]))); S.sheet.d = { step: 'review', jobs: d.jobs.map(j => saved.has(L.key(j)) ? { ...j, dup: true, on: false } : j), err: `${saved.size} jobs were saved before the connection failed. Tap Add to save the rest.` }; drawSheet(); draw(); }
   },
   csv() { saveFile('Shinebook jobs.csv', '\uFEFF' + L.csv([['Name', 'Contact', 'Phone', 'Email', 'Address', 'Price', 'Billing', 'Frequency', 'Days', 'Start date', 'Time', 'Hours', 'Square feet', 'Crew', 'Tasks', 'Status', 'Notes'], ...list('jobs').map(j => [j.name, j.contact, j.phone, j.email, j.address, j.price, j.billing, L.FREQ[j.freq], (j.days || []).map(d => L.DAYS[d]).join(' '), j.start, j.time, j.hours, j.sqft, j.crew, (j.tasks || []).join('; '), j.status, j.notes])])); },
-  backup() { saveFile(`Shinebook backup ${L.today()}.json`, JSON.stringify({ app: 'shinebook', version: 1, saved: new Date().toISOString(), data: D }, null, 1)); },
+  async backup() {
+    const ids = [...list('visits'), ...list('inspections')].flatMap(x => x.photos || []).concat((conf().attach || []).map(a => a.id)); if (ids.length) toast('Collecting photos…');
+    const photos = {}; for (const id of new Set(ids)) { const data = await fetchPhoto(id); if (data) photos[id] = { data }; }
+    saveFile(`Shinebook backup ${L.today()}.json`, JSON.stringify({ app: 'shinebook', version: 2, saved: new Date().toISOString(), data: { ...Object.fromEntries(COLS.map(c => [c, D[c]])), photos } }, null, 1));
+  },
   restore() { $('#f-restore').click(); },
 };
-const inspItems = j => (j?.tasks?.length ? j.tasks : ['Floors', 'Restrooms', 'Bins emptied', 'Surfaces dusted', 'Glass and mirrors', 'Kitchen or break room', 'Entrance', 'Supplies stocked', 'Locked up properly']).map(t => ({ t, g: '' }));
+const inspItems = j => (j?.tasks?.length ? j.tasks : j?.building ? CATALOG.areas('janitorial', j.building).flatMap(a => a.tasks.filter(t => t.f === 'visit').slice(0, 3).map(t => `${a.type}: ${t.t}`)) : ['Floors', 'Restrooms', 'Bins emptied', 'Surfaces dusted', 'Glass and mirrors', 'Kitchen or break room', 'Entrance', 'Supplies stocked', 'Locked up properly']).map(t => ({ t, g: '' }));
 
 document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) A[b.dataset.a]?.(b); });
 document.addEventListener('input', e => {
@@ -478,29 +674,47 @@ document.addEventListener('input', e => {
   if (t.id === 'q') { S.q = v; return draw(); }
   const d = S.sheet?.d; if (!d) return;
   if (s.k) d[s.k] = v;
-  else if (s.area) { const a = d.areas[+s.area]; a[s.f] = v; if (s.f === 'type') { a.rate = L.RATES[v]; drawSheet(); } }
+  else if (s.area) { const a = d.areas[+s.area]; a[s.f] = v; a.mine = 1; if (s.f === 'type') { Object.assign(a, { ...CATALOG.area(svc(d), v), sqft: a.sqft, mine: 1, open: a.open }); drawSheet(); } if (s.f === 'len' || s.f === 'wid') { const n = L.num(a.len) * L.num(a.wid); if (n) { a.sqft = n; $(`#a-${s.area}-sqft`).value = n; } } }
+  else if (s.task) { const [i, k] = s.task.split(':'); d.areas[i].tasks[k][s.f] = v; d.areas[i].mine = 1; }
+  else if (s.wage) { d.wages[+s.wage][s.f] = v; d.wage = L.avgWage(d.wages); $('#i-wage').value = d.wage; }
+  else if (s.crew) d.people[+s.crew][s.f] = v;
   else if (s.line) d.lines[+s.line][s.f] = v;
   else if (s.map) { d.map[+s.map] = v; drawSheet(); }
   else if (s.imp) { const j = d.jobs[+s.imp]; j[s.f] = v; if (s.f === 'freq' && !j.days.length) j.days = [L.dow(j.start)]; if (s.f === 'on') { const b = $('[data-a=imp-save]'), n = d.jobs.filter(x => x.on).length; b.textContent = `Add ${n}`; b.disabled = !n; } if (s.f === 'freq') drawSheet(); }
   if (S.sheet.kind === 'bid' && $('#bid-total')) $('#bid-total').innerHTML = bidTotal(L.price(d), d);
+  if (S.sheet.kind === 'bid' && s.k === 'service') { d.freq = CATALOG.SERVICES[v].freq; if (!d.days?.length) d.days = [1]; d.areas = d.areas.some(a => a.mine) ? d.areas : []; if (v !== 'janitorial' || d.building) fillBid(); else { d.areas = []; drawSheet(); } }
+  if (S.sheet.kind === 'bid' && s.k === 'building') svc(d) === 'janitorial' ? fillBid() : drawSheet();
+  if (S.sheet.kind === 'bid' && s.k === 'status') { if (v === 'sent') { d.sent ||= L.today(); d.followUp ||= L.add(L.today(), 5); } drawSheet(); }
+  if (S.sheet.kind === 'settings' && s.k === 'gps') drawSheet();
+  if (S.sheet.kind === 'visit' && s.k === 'who') drawSheet();
   if (s.k === 'freq') { if (!d.days?.length) d.days = [L.dow(d.start || L.today())]; drawSheet(); }
   if (s.k === 'jobId' && !d.items.some(x => x.g)) { d.items = inspItems(D.jobs[v]); drawSheet(); }
   if (s.k === 'date' && S.sheet.kind === 'invoice-edit' && L.isISO(v)) { d.due = L.add(v, L.num(conf().terms)); $('#i-due').value = d.due; }
 });
 document.addEventListener('change', async e => {
   const t = e.target;
+  if (t.id === 'i-total' && S.sheet?.kind === 'bid' && !S.sheet.d.areas.some(a => a.mine)) fillBid();
+  if (t.dataset.log && t.value) { const id = V(); setLog(id, l => { const x = l[+t.dataset.log], d = new Date(x[t.dataset.f]), [h, m] = t.value.split(':'); d.setHours(h, m, 0, 0); x[t.dataset.f] = d.toISOString(); if (x.stop && x.stop <= x.start) { const z = new Date(x.stop); z.setDate(z.getDate() + (t.dataset.f === 'stop' ? 1 : 0)); x.stop = z > new Date(x.start) ? z.toISOString() : x.start; } return l; }); }
   if (t.id === 'v-move' && L.isISO(t.value)) { const id = V(), orig = id.slice(-10); await setVisit(id, { movedTo: t.value === orig ? undefined : t.value }, `Moved to ${nice(t.value)}.`); }
   if (t.type !== 'file' || !t.files.length) return;
   const files = [...t.files]; t.value = '';
+  if (t.id === 'f-pic') return picked?.(files);
   if (t.id === 'f-table') { const p = files.filter(f => /\.pdf$/i.test(f.name) || f.type === 'application/pdf'); p.length ? readPdfs(p) : readFile(files[0]); }
   if (t.id === 'f-shots') askClaude('', files);
   if (t.id === 'f-restore') try {
     const b = JSON.parse(await files[0].text()); if (b.app !== 'shinebook') throw 0;
-    const rows = COLS.flatMap(c => Object.entries(b.data?.[c] || {}).filter(([id, o]) => o && typeof o === 'object' && /^[\w.\-]+$/.test(id) && !D[c][id]).map(([id, o]) => [c, { ...o, id }]));
+    const rows = [...COLS, 'photos'].flatMap(c => Object.entries(b.data?.[c] || {}).filter(([id, o]) => o && typeof o === 'object' && /^[\w.\-]+$/.test(id) && !D[c][id]).map(([id, o]) => [c, { ...o, id }]));
     if (!rows.length) return toast('Everything in that backup is already here.');
     open('import', {}); await writeMany(rows, 'Restoring your backup…'); close(); draw(); toast(`${rows.length} records restored.`);
   } catch { if (S.sheet) close(); draw(); toast('That backup could not be fully restored. Choose a Shinebook backup file and try again.'); }
 });
+// Drag a visit by its grip onto a day in the week strip, or onto a day in the week view.
+let drag;
+document.addEventListener('pointerdown', e => { const g = e.target.closest('[data-drag]'); if (!g) return; e.preventDefault(); const li = g.closest('li'), n = document.createElement('div'); n.className = 'ghost'; n.textContent = li.querySelector('strong').textContent; document.body.append(n); drag = { id: g.dataset.drag, n, pid: e.pointerId }; n.style.transform = `translate(${e.clientX - 40}px,${e.clientY - 60}px)`; });
+const dayAt = e => { const x = document.elementFromPoint(e.clientX, e.clientY); return x?.closest('.week [data-a=day]') || x?.closest('[data-day]'); };
+document.addEventListener('pointermove', e => { if (!drag || e.pointerId !== drag.pid) return; drag.n.style.transform = `translate(${e.clientX - 40}px,${e.clientY - 60}px)`; const t = dayAt(e); if (drag.t !== t) { drag.t?.classList.remove('drop'); t?.classList.add('drop'); drag.t = t; } if (e.clientY < 90) scrollBy(0, -12); if (e.clientY > innerHeight - 110) scrollBy(0, 12); });
+const drop = e => { if (!drag || e.pointerId !== drag.pid) return; const { id, n } = drag, t = e.type === 'pointerup' && dayAt(e); n.remove(); drag.t?.classList.remove('drop'); drag = null; const to = t && (t.dataset.day || t.dataset.v); if (to && to !== findVisit(id).date) setVisit(id, { movedTo: to === id.slice(-10) ? undefined : to }, `Moved to ${nice(to)}.`); };
+document.addEventListener('pointerup', drop); document.addEventListener('pointercancel', drop);
 $('#sheet').addEventListener('cancel', e => { e.preventDefault(); A.close(); });
 addEventListener('beforeunload', e => { if (saving) e.preventDefault(); });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && !S.sheet) draw(); });

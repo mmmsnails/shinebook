@@ -26,7 +26,7 @@ function settle(p) {
 const db = { collection(path) {
   const col = path.split('/').pop();
   return {
-    doc: id => ({ set: v => settle(F.setDoc(at(col, id), v)), delete: () => settle(F.deleteDoc(at(col, id))) }),
+    doc: id => ({ get: () => F.getDoc(at(col, id)), set: v => settle(F.setDoc(at(col, id), v)), delete: () => settle(F.deleteDoc(at(col, id))) }),
     onSnapshot: (next, fail) => F.onSnapshot(F.collection(fs, 'books', book, col), { includeMetadataChanges: true }, next, e => e.code === 'permission-denied' ? removed() : fail(e)),
   };
 } };

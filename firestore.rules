@@ -31,6 +31,11 @@ service cloud.firestore {
         allow update: if member(b) && me() == uid;
         allow delete: if member(b);
       }
+      // Shrunk pictures, one per document.
+      match /photos/{id} {
+        allow read, delete: if member(b);
+        allow create, update: if member(b) && request.resource.data.data is string && request.resource.data.data.size() < 400000;
+      }
       match /{col}/{id} {
         allow read, write: if col in ['jobs', 'visits', 'bids', 'invoices', 'inspections', 'settings'] && member(b);
       }

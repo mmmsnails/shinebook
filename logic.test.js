@@ -21,4 +21,17 @@ let p=L.price({areas:[{sqft:4000,rate:4000},{sqft:600,rate:600}],wage:20,payroll
 A.equal(p.hours,2);A.equal(+p.cost.toFixed(2),52.8);A.equal(p.visit,66);A.equal(p.month,858);
 A.equal(L.csv([['=1+1','a,b',-5]]),`'=1+1,"a,b",-5`);
 A.equal(L.parseTable('My export\na,b\n1,2')[1].length,2);
+const C=require('./catalog.js');
+A.equal(Object.keys(C.BUILDINGS).length,26);
+for(const [b,a] of Object.entries(C.BUILDINGS)){A.equal(a.reduce((t,x)=>t+x[1],0),100,b);for(const [k] of a)A(C.AREAS[k],b+' '+k);A(L.price({areas:C.areas('janitorial',b,10000),wage:20,margin:20,freq:'weekly',days:[1]}).hours>0)}
+for(const s in C.SERVICES)for(const a of C.areas(s,'Office',1000)){A(a.tasks.length,s+a.type);A(a.rate>0)}
+A.equal(L.price({areas:[{sqft:600,rate:600,fixtures:10}],wage:20,freq:'once'}).hours,.5);
+p=L.price({areas:[{sqft:1000,rate:1000}],wage:20,margin:20,fixed:'40',freq:'once'});A.equal(p.visit,40);A.equal(p.suggested,25);A.equal(p.profit,20);
+A.equal(L.avgWage([{wage:20,hours:3},{wage:16,hours:1}]),19);
+const e=(a,b,w)=>({who:w,start:new Date(2026,0,a,8).toISOString(),stop:new Date(2026,0,a,8+b).toISOString()});
+const ts=L.timesheet({x:{jobId:'a',log:[e(5,2,'Ana'),e(6,1,'Ben')]},y:{jobId:'a',log:[e(12,4,'Ana')]},z:{start:e(5,1).start,stop:e(5,1).stop}},[{name:'Ana',wage:'20'}],'2026-01-04');
+A.equal(ts.length,3);A.equal(ts[0].pay,40);D(ts[0].days,[0,2,0,0,0,0,0]);
+A.equal(L.score([{g:'pass'},{g:'fix'},{g:''}]),75);A.equal(L.score([{g:'5'},{g:'3'}]),80);A.equal(L.poor([{g:'5'},{g:'3'},{g:'fail'}]).length,2);
+D(L.aging([{due:'2026-01-10',total:1},{due:'2025-12-31',total:2},{due:'2025-09-01',total:3}],'2026-01-10'),[1,2,0,0,3]);
+A(Math.abs(L.meters({lat:40,lng:-100},{lat:40.001,lng:-100})-111)<2);
 console.log('logic ok');
