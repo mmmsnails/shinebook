@@ -7,6 +7,24 @@ service cloud.firestore {
     // True once the current batch has been applied, for writes that create a book and its first member together.
     function memberAfter(b) { return request.auth != null && existsAfter(memberPath(b)); }
 
+    // Crew logins are not members. They reach only the crew copy of the jobs listed for their person.
+    function person(b) { return get(/databases/$(db)/documents/books/$(b)/staff/$(me())).data.person; }
+    function onSite(b, j) { return request.auth != null && j in get(/databases/$(db)/documents/books/$(b)/crew/$(person(b))).data.jobs; }
+    // What a crew login may change on a visit: ticks, done, new photos, and time and notes under their own id.
+    function crewEdit(b, j, id) {
+      let p = person(b);
+      let n = request.resource.data;
+      let o = resource == null ? {} : resource.data;
+      let ch = n.diff(o).affectedKeys();
+      return onSite(b, j) && n.jobId == j && n.date.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') && id == j + '_' + n.date
+        && ch.hasOnly(['jobId', 'date', 'status', 'doneAt', 'doneBy', 'ticks', 'didTodos', 'photos', 'clock', 'crewNotes'])
+        && (!('status' in ch) || (n.get('status', 'done') == 'done' && o.get('status', '') != 'skipped'))
+        && (!('doneBy' in ch) || n.get('doneBy', p) == p)
+        && n.get('clock', {}).diff(o.get('clock', {})).affectedKeys().hasOnly([p])
+        && n.get('crewNotes', {}).diff(o.get('crewNotes', {})).affectedKeys().hasOnly([p])
+        && n.get('photos', []).hasAll(o.get('photos', []));
+    }
+
     // Which book a login belongs to.
     match /users/{uid} { allow read, write: if request.auth != null && me() == uid; }
 
@@ -14,6 +32,12 @@ service cloud.firestore {
     match /codes/{code} {
       allow get: if request.auth != null;
       allow create: if code.matches('^[A-HJ-NP-Z2-9]{16}$') && request.resource.data.keys().hasOnly(['book']) && memberAfter(request.resource.data.book);
+      allow delete: if member(resource.data.book);
+    }
+    // Crew codes are kept apart, so one can never be used to join as a full member.
+    match /crewcodes/{code} {
+      allow get: if request.auth != null;
+      allow create: if code.matches('^[A-HJ-NP-Z2-9]{16}$') && request.resource.data.keys().hasOnly(['book', 'person']) && member(request.resource.data.book);
       allow delete: if member(resource.data.book);
     }
 
@@ -31,10 +55,40 @@ service cloud.firestore {
         allow update: if member(b) && me() == uid;
         allow delete: if member(b);
       }
-      // Shrunk pictures, one per document.
+
+      // Crew logins: the current code for each person, and the devices signed in with it.
+      match /invites/{p} { allow read, write: if member(b); }
+      match /staff/{uid} {
+        allow get: if request.auth != null && me() == uid;
+        allow read: if member(b);
+        allow create: if request.auth != null && me() == uid && request.resource.data.keys().hasOnly(['person', 'code', 'name', 'joined'])
+          && get(/databases/$(db)/documents/crewcodes/$(request.resource.data.code)).data.book == b
+          && get(/databases/$(db)/documents/crewcodes/$(request.resource.data.code)).data.person == request.resource.data.person;
+        allow delete: if request.auth != null && (me() == uid || member(b));
+      }
+      // The crew copy: who may see which jobs, those jobs without prices, and their recent visits.
+      match /crew/{p} {
+        allow read, write: if member(b);
+        allow get: if request.auth != null && person(b) == p;
+      }
+      match /sites/{j} {
+        allow read, write: if member(b);
+        allow get: if onSite(b, j);
+        match /work/{id} {
+          allow read, write: if member(b);
+          allow read: if onSite(b, j);
+          allow create, update: if crewEdit(b, j, id);
+        }
+      }
+      // Crew can record work on the real visit but can't read it, because it holds the price.
+      match /visits/{id} { allow create, update: if crewEdit(b, request.resource.data.jobId, id); }
+
+      // Shrunk pictures, one per document. Crew see only those marked with a job of theirs.
       match /photos/{id} {
         allow read, delete: if member(b);
         allow create, update: if member(b) && request.resource.data.data is string && request.resource.data.data.size() < 400000;
+        allow get: if onSite(b, resource.data.job);
+        allow create: if onSite(b, request.resource.data.job) && request.resource.data.data is string && request.resource.data.data.size() < 400000;
       }
       match /{col}/{id} {
         allow read, write: if col in ['jobs', 'visits', 'bids', 'invoices', 'inspections', 'settings'] && member(b);

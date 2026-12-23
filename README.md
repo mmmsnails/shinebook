@@ -7,3 +7,5 @@ A scheduling, jobs, bids and invoicing app for a cleaning business. It runs in t
 - `firestore.rules` protects the data. After changing it, publish it in Firebase under Firestore Database, Rules.
 
 No job or customer data is stored in this repository. The Firebase values in `web/firebase-config.js` are public identifiers, not passwords.
+
+Crew logins read only a filtered copy of their jobs (`books/*/sites`), kept up to date by the owner's devices. `L.crewJob` and `L.crewVisit` in `logic.js` list the fields that are copied. Leave a field off those lists to keep it private.

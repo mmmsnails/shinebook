@@ -305,7 +305,19 @@ const L = (() => {
 
   // ---------- time, inspections, money owed ----------
   // Older visits hold one start and stop; newer ones hold a list with a name on each.
-  const entries = v => v.log?.length ? v.log : v.start ? [{ who: '', start: v.start, ...(v.stop ? { stop: v.stop } : {}) }] : [];
+  // Crew phones keep each person's time apart, as clock[person][entry]. Everything else reads one list.
+  const crewNames = {};
+  const entries = v => [...own(v), ...Object.entries(v.clock || {}).flatMap(([pid, m]) => Object.entries(m || {}).map(([id, e]) => ({ ...e, who: crewNames[pid] || e.who, pid, id }))).sort((a, b) => a.start.localeCompare(b.start))];
+  const splitLog = list => { const log = [], clock = {}; for (const { pid, id, ...e } of list) pid ? (clock[pid] ||= {})[id] = e : log.push(e); return { log, clock }; };
+  const notes = v => [v.note, ...Object.entries(v.crewNotes || {}).filter(([, n]) => n?.text).map(([pid, n]) => `${crewNames[pid] || n.who}: ${n.text}`)].filter(Boolean);
+  // Crew access needs the exact name in the job's crew line. "Ana" must not open Anabel's jobs.
+  const assigned = (j, name) => { const n = String(name || '').trim().toLowerCase(); return !!n && String(j.crew || '').toLowerCase().split(/[,;&\/\n+]|\sand\s/).some(x => x.trim() === n); };
+  const pickKeys = (o, keys) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
+  // The crew copy of a job: listed fields only, so anything added to jobs later stays private until it is added here.
+  const crewJob = (j, o = {}) => ({ ...pickKeys(j, ['name', 'address', 'building', 'category', 'sqft', 'freq', 'days', 'start', 'end', 'time', 'timeEnd', 'hours', 'crew', 'tasks', 'areas', 'notes', 'status', 'loc', 'entry', 'parking', 'supplyRoom', ...(o.contact === 'no' ? [] : ['contact', 'role', 'phone']), ...(o.alarm === 'no' ? [] : ['alarm'])]), todos: (j.todos || []).filter(t => !t.done).map(t => ({ id: t.id, t: t.t })), files: (j.files || []).filter(f => f.crew).map(f => pickKeys(f, ['id', 'name', 'size', 'parts'])) });
+  const crewVisit = v => ({ ...pickKeys(v, ['jobId', 'date', 'movedTo', 'status', 'doneAt', 'doneBy', 'ticks', 'photos', 'clock', 'crewNotes', 'didTodos']), ...(own(v).length ? { log: own(v).map(e => pickKeys(e, ['who', 'start', 'stop'])) } : {}) });
+  const same = (a, b) => { if (a === b) return true; if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false; const k = Object.keys(a); return k.length === Object.keys(b).length && k.every(x => same(a[x], b[x])); };
+  const own = v => v.log?.length ? v.log : v.start ? [{ who: '', start: v.start, ...(v.stop ? { stop: v.stop } : {}) }] : [];
   const span = e => e.start && e.stop ? Math.max(0, (new Date(e.stop) - new Date(e.start)) / 36e5) : 0;
   const worked = v => entries(v).reduce((t, e) => t + span(e), 0);
   const running = v => entries(v).some(e => !e.stop);
@@ -333,6 +345,6 @@ const L = (() => {
 
   const key = j => (j.name + '|' + (j.address || '')).toLowerCase().replace(/[^a-z0-9|]/g, '');
   const csv = rows => rows.map(r => r.map(c => { c = String(c ?? ''); if (/^[=+\-@\t]/.test(c) && isNaN(c)) c = "'" + c; return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(',')).join('\r\n');
-  return { DAYS, FREQ, FIELDS, areaHours, floors, dueTasks, rarer, jobAreas, groupTasks, flatTasks, paperCost, avgWage, entries, span, worked, running, timesheet, score, poor, aging, ticket, meters, gap, iso, date, today, add, dow, weekStart, monthEnd, isISO, num, cents, occurs, visitsOn, visitsPerMonth, price, parseTable, guessMap, pdfJobs, parseDate, parseTime, parseDays, parseFreq, toJob, key, csv };
+  return { DAYS, FREQ, FIELDS, areaHours, floors, dueTasks, rarer, jobAreas, groupTasks, flatTasks, paperCost, avgWage, crewNames, splitLog, notes, assigned, crewJob, crewVisit, same, entries, span, worked, running, timesheet, score, poor, aging, ticket, meters, gap, iso, date, today, add, dow, weekStart, monthEnd, isISO, num, cents, occurs, visitsOn, visitsPerMonth, price, parseTable, guessMap, pdfJobs, parseDate, parseTime, parseDays, parseFreq, toJob, key, csv };
 })();
 if (typeof module !== 'undefined') module.exports = L;

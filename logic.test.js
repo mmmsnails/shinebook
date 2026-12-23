@@ -44,3 +44,10 @@ A.equal(L.score([{g:'pass'},{g:'fix'},{g:''}]),75);A.equal(L.score([{g:'5'},{g:'
 D(L.aging([{due:'2026-01-10',total:1},{due:'2025-12-31',total:2},{due:'2025-09-01',total:3}],'2026-01-10'),[1,2,0,0,3]);
 A(Math.abs(L.meters({lat:40,lng:-100},{lat:40.001,lng:-100})-111)<2);
 console.log('logic ok');
+
+// Crew copies: nothing private leaks, names match exactly, and crew time reads as part of the visit.
+{const A=require('assert').strict,L=require('./logic.js'),j={id:'j',name:'N',price:9,billing:'visit',own:'secret',terms:5,po:'x',goal:1,email:'e',contact:'Pat',phone:'1',alarm:'44',crew:'Ana, Bob',futureField:1,files:[{id:'a',name:'a',parts:[]},{id:'b',name:'b',parts:[],crew:true}],todos:[{id:'1',t:'x',done:''},{id:'2',t:'y',done:'2026-01-01'}]};
+const c=L.crewJob(j,{});for(const k of['price','billing','own','terms','po','goal','email','futureField'])A(!(k in c),k);A.equal(c.files.length,1);A.equal(c.todos.length,1);A.equal(c.alarm,'44');const n=L.crewJob(j,{alarm:'no',contact:'no'});A(!('alarm' in n)&&!('phone' in n)&&!('contact' in n));
+const v={jobId:'j',date:'2026-01-05',price:50,billing:'visit',note:'mine',log:[{who:'Bob',start:'2026-01-05T10:00:00Z',stop:'2026-01-05T11:00:00Z',dist:4}],clock:{p1:{e1:{who:'Old',start:'2026-01-05T09:00:00Z',stop:'2026-01-05T11:00:00Z'}}},crewNotes:{p1:{who:'Old',text:'hi'}}},w=L.crewVisit(v);for(const k of['price','billing','note'])A(!(k in w),k);A(!('dist' in w.log[0]));
+L.crewNames.p1='Ana';A.equal(L.worked(v),3);A.deepEqual(L.entries(v).map(e=>e.who),['Bob','Ana']);const s=L.splitLog(L.entries(v));A.equal(s.log.length,1);A.equal(s.clock.p1.e1.start,'2026-01-05T09:00:00Z');A.deepEqual(L.notes(v),['mine','Ana: hi']);delete L.crewNames.p1;
+A(L.assigned(j,'ana'));A(L.assigned({crew:'Bob and Ana'},'Ana'));A(!L.assigned({crew:'Anabel'},'Ana'));A(!L.assigned({crew:''},''));A(L.same({a:[1,{b:2}]},{a:[1,{b:2}]}));A(!L.same({a:1},{a:1,b:2}));console.log('crew logic ok')}

@@ -12,7 +12,7 @@ const show = c => c.match(/.{1,4}/g).join('-');
 const mint = () => { const a = new Uint8Array(16); crypto.getRandomValues(a); return [...a].map(x => ABC[x % 32]).join(''); };
 const device = () => /iPad/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ? 'iPad' : /iPhone/.test(navigator.userAgent) ? 'iPhone' : /Android/.test(navigator.userAgent) ? 'Android' : 'Computer';
 const installed = () => navigator.standalone || matchMedia('(display-mode: standalone)').matches;
-let F, auth, fs, book = '', go, view = 'welcome', msg = '', typed = '', cam, info = {}, members = [], stops = [], confirmId = '', note = '';
+let F, auth, fs, book = '', person = '', go, view = 'welcome', msg = '', typed = '', cam, info = {}, members = [], stops = [], confirmId = '', note = '';
 const ready = new Promise(r => go = r);
 
 // ---------- interface used by app.js ----------
@@ -26,7 +26,9 @@ function settle(p) {
 const db = { collection(path) {
   const col = path.split('/').pop();
   return {
-    doc: id => ({ get: () => F.getDoc(at(col, id)), set: v => settle(F.setDoc(at(col, id), v)), delete: () => settle(F.deleteDoc(at(col, id))) }),
+    doc: id => ({ get: () => F.getDoc(at(col, id)), set: v => settle(F.setDoc(at(col, id), v)),
+      // Replace only the named fields, so work that a crew phone recorded meanwhile is kept.
+      patch: v => settle(F.setDoc(at(col, id), Object.fromEntries(Object.entries(v).map(([k, x]) => [k, x === undefined ? F.deleteField() : x])), { mergeFields: Object.keys(v) })), delete: () => settle(F.deleteDoc(at(col, id))) }),
     onSnapshot: (next, fail) => F.onSnapshot(F.collection(fs, 'books', book, col), { includeMetadataChanges: true }, next, e => e.code === 'permission-denied' ? removed() : fail(e)),
   };
 } };
@@ -36,7 +38,27 @@ const downloads = { async save({ filename, data }) {
   if (/iPad|iPhone/.test(device()) && navigator.canShare?.({ files: [f] })) try { return await navigator.share({ files: [f] }); } catch (e) { if (e.name === 'AbortError') throw { code: 'declined' }; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = filename; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 } };
+// Direct access for crew logins. A path is relative to the book, or to the root when it starts with '/'.
+const spot = p => p[0][0] === '/' ? [p[0].slice(1), ...p.slice(1)] : ['books', book, ...p];
+let leaving = false;
+const net = {
+  get book() { return book; }, get person() { return person; }, mint, show, qr,
+  add: (...x) => F.arrayUnion(...x), rem: (...x) => F.arrayRemove(...x), gone: () => F.deleteField(),
+  watch(p, next, fail = () => {}, since) {
+    const o = { includeMetadataChanges: true };
+    if (p.length % 2 === 0) return F.onSnapshot(F.doc(fs, ...spot(p)), o, s => next(s.exists() ? s.data() : null, s.metadata.fromCache), fail);
+    const c = F.collection(fs, ...spot(p)); return F.onSnapshot(since ? F.query(c, F.where('date', '>=', since)) : c, o, s => next(Object.fromEntries(s.docs.map(d => [d.id, d.data()])), s.metadata.fromCache), fail);
+  },
+  // ops: [path, data or null to delete, merge]. sure waits for the server instead of trusting the copy on this device.
+  async commit(ops, sure) {
+    for (let i = 0; i < ops.length; i += 400) { const w = F.writeBatch(fs); for (const [p, v, merge] of ops.slice(i, i + 400)) { const r = F.doc(fs, ...spot(p)); v === null ? w.delete(r) : w.set(r, v, merge ? { merge: true } : {}); } const c = w.commit(); await (sure ? c : settle(c)); }
+  },
+  // Ask the server whether this crew login still exists. Deleted logins aren't always announced to an open app.
+  async check() { if (!person || leaving) return true; try { if ((await F.getDocFromServer(F.doc(fs, 'books', book, 'staff', auth.currentUser.uid))).exists()) return true; crewOff(); return false; } catch { return true; } },
+  async leave() { leaving = true; const u = auth.currentUser.uid, w = F.writeBatch(fs); w.delete(F.doc(fs, 'books', book, 'staff', u)); w.delete(F.doc(fs, 'users', u)); try { await w.commit(); } catch (e) { leaving = false; throw e; } leaving = false; return wipe('You signed out. Use your crew code to come back.'); },
+};
 window.SHINE = {
+  net,
   libs: { jspdf: './vendor/jspdf.js', exceljs: './vendor/exceljs.js' },
   use: async n => { if (n === 'sample') return null; if (n === 'downloads') return downloads; await ready; return { db, user: { id: async () => 'me' } }[n] ?? null; },
   devices: openDevices,
@@ -57,10 +79,16 @@ async function join(code) {
   code = clean(code);
   if (code.length !== 16) throw { say: 'The code has 16 letters and numbers. Check that it is all there.' };
   const u = await user(), s = await F.getDocFromServer(F.doc(fs, 'codes', code)).catch(e => { throw e; });
-  if (!s.exists()) throw { say: 'That code doesn’t open a book. It may have been changed. Look for the current one on your other device.' };
+  if (!s.exists()) { const c = await F.getDocFromServer(F.doc(fs, 'crewcodes', code)).catch(() => null); if (c?.exists()) return joinCrew(u, code, c.data()); }
+  if (!s.exists()) throw { say: 'That code doesn’t open a book. It may have been changed. Look for the current one on your other device, or ask for a new crew code.' };
   const id = s.data().book, b = F.writeBatch(fs);
   b.set(F.doc(fs, 'books', id, 'members', u.uid), me(code)); b.set(F.doc(fs, 'users', u.uid), { book: id });
   await b.commit(); enter(id);
+}
+async function joinCrew(u, code, { book: id, person: p }) {
+  const w = F.writeBatch(fs);
+  w.set(F.doc(fs, 'books', id, 'staff', u.uid), { person: p, code, name: device(), joined: new Date().toISOString() }); w.set(F.doc(fs, 'users', u.uid), { book: id, person: p });
+  await w.commit(); store.set('crew', p); enter(id, p);
 }
 async function login(email, pw) {
   const u = (await F.signInWithEmailAndPassword(auth, email.trim(), pw)).user;
@@ -69,21 +97,24 @@ async function login(email, pw) {
   if (!ok) { await F.signOut(auth); throw { say: 'That login works, but it no longer has access to a book. Use a pairing code instead.' }; }
   enter(id);
 }
-function enter(id) {
-  book = id; store.set('book', id); stopCam(); gate.hidden = true; gate.innerHTML = ''; go();
+function enter(id, p = '') {
+  book = id; person = p; store.set('book', id); stopCam(); gate.hidden = true; gate.innerHTML = ''; go();
+  // No listener on the crew login itself: while one is open, Firestore answers later checks from it instead of the server.
+  if (p) return net.check();
+
   stops.push(F.onSnapshot(F.doc(fs, 'books', id), s => { info = s.data() || {}; if (dlg.open) drawDevices(); }, e => e.code === 'permission-denied' && removed()));
   stops.push(F.onSnapshot(F.collection(fs, 'books', id, 'members'), s => { members = s.docs.map(d => ({ ...d.data(), id: d.id })); if (dlg.open) drawDevices(); }, () => {}));
 }
 // This device lost access: forget everything it stored, then start over at the welcome screen.
-let leaving = false;
 async function wipe(why) {
-  if (leaving) return; leaving = true; store.set('book', ''); store.set('why', why);
+  if (leaving) return; leaving = true; store.set('book', ''); store.set('crew', ''); store.set('why', why);
   stops.forEach(f => f());
   try { await F.terminate(fs); await F.clearIndexedDbPersistence(fs); } catch {}
   try { await F.signOut(auth); } catch {}
   location.reload();
 }
 const removed = () => wipe('This device no longer has access to the book. Enter the current pairing code to join again.');
+const crewOff = () => wipe('Your crew login was turned off. Ask the office for a new code.');
 async function newCode(b, extra = {}) { const code = mint(); if (info.code) b.delete(F.doc(fs, 'codes', info.code)); b.set(F.doc(fs, 'codes', code), { book }); b.update(F.doc(fs, 'books', book), { code, ...extra }); }
 
 // ---------- welcome screens ----------
@@ -93,8 +124,8 @@ function draw() {
   const tip = !installed() && /iPad|iPhone/.test(device()) ? '<p class="warn"><strong>Add it to your Home Screen first.</strong> In Safari tap Share, then Add to Home Screen, and open Shinebook from its new icon. The icon keeps its own data, so pair from there.</p>' : '';
   const body = {
     setup: '<h2>Not connected yet</h2><p>This copy of Shinebook still needs its Firebase details in firebase-config.js.</p>',
-    welcome: `${tip}<h2>Open your book</h2><p>Already using Shinebook on another device? Pair this one and your jobs appear here.</p>${button('pair', 'Pair with a code', 'go')}${button('new', 'Start a new book')}${button('mail', 'Sign in with email', 'txt')}`,
-    pair: `<h2>Pair this device</h2><p>On your other device open More, then Devices and pairing code.</p><video id="cam" playsinline muted hidden></video><label>Pairing code<input id="g-code" value="${esc(typed)}" placeholder="XXXX-XXXX-XXXX-XXXX" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false"></label>${button('join', 'Pair', 'go')}${button('scan', 'Scan the QR code')}${button('back', 'Back', 'txt')}`,
+    welcome: `${tip}<h2>Open your book</h2><p>Already using Shinebook on another device? Pair this one and your jobs appear here. If you clean for someone who uses Shinebook, enter the crew code they gave you.</p>${button('pair', 'Enter a code', 'go')}${button('new', 'Start a new book')}${button('mail', 'Sign in with email', 'txt')}`,
+    pair: `<h2>Enter your code</h2><p>To pair your own second device, look on the first one under More, Devices and pairing code. Crew get their code from the office.</p><video id="cam" playsinline muted hidden></video><label>Code<input id="g-code" value="${esc(typed)}" placeholder="XXXX-XXXX-XXXX-XXXX" autocapitalize="characters" autocomplete="off" autocorrect="off" spellcheck="false"></label>${button('join', 'Continue', 'go')}${button('scan', 'Scan the QR code')}${button('back', 'Back', 'txt')}`,
     mail: `<h2>Sign in with email</h2><p>This works if you added an email login on another device.</p><label>Email<input id="g-email" type="email" autocomplete="username"></label><label>Password<input id="g-pw" type="password" autocomplete="current-password"></label>${button('login', 'Sign in', 'go')}${button('forgot', 'Send a password reset')}${button('back', 'Back', 'txt')}`,
   }[view];
   gate.innerHTML = `<div class="top"><h1>Shinebook</h1></div><div class="wrap">${msg ? `<p class="warn" role="alert">${esc(msg)}</p>` : ''}<form class="gateform">${body}</form></div>`;
@@ -138,7 +169,7 @@ function drawDevices() {
   if (dlg.contains(document.activeElement) && /INPUT/.test(document.activeElement.tagName)) return;
   const mine = auth.currentUser?.uid, mail = auth.currentUser?.email;
   dlg.innerHTML = `<div class="bar">${button('d-close', 'Close', 'txt')}<h2>Devices</h2></div><div class="body">${note ? `<p class="warn" role="status">${esc(note)}</p>` : ''}
-  <section style="display:grid;gap:12px"><h3>Pair another device</h3><p>On the new device, open Shinebook from its Home Screen icon, tap Pair with a code, then scan this or type it in.</p>${info.code ? `<div class="qr">${qr(info.code)}</div><p class="code">${show(info.code)}</p>` : ''}<div class="row">${button('d-copy', 'Copy code')}${button('d-code', 'Change code')}</div><small>Anyone with this code can open your jobs. Keep a copy somewhere safe: it is also how you get back in if you lose your devices.</small></section>
+  <section style="display:grid;gap:12px"><h3>Pair another device</h3><p>On the new device, open Shinebook from its Home Screen icon, tap Enter a code, then scan this or type it in.</p>${info.code ? `<div class="qr">${qr(info.code)}</div><p class="code">${show(info.code)}</p>` : ''}<div class="row">${button('d-copy', 'Copy code')}${button('d-code', 'Change code')}</div><small>Anyone with this code can open your jobs. Keep a copy somewhere safe: it is also how you get back in if you lose your devices.</small></section>
   <section style="display:grid;gap:10px"><h3>Paired devices</h3><ul class="list">${members.sort((a, b) => (a.joined || '').localeCompare(b.joined || '')).map(m => `<li class="row between nowrap" style="padding:10px 0"><span><strong>${esc(m.name)}</strong>${m.id === mine ? ' (this one)' : ''}<br><small>Added ${esc(new Date(m.joined).toLocaleDateString())}${m.email ? ', email login' : ''}</small></span>${button('d-rm:' + esc(m.id), confirmId === m.id ? 'Tap again to confirm' : m.id === mine ? 'Sign out' : 'Remove', 'bad')}</li>`).join('')}</ul><small>Removing a device also changes the pairing code. A removed device deletes its copy the next time it goes online.</small></section>
   <section style="display:grid;gap:12px"><h3>Email login</h3>${mail ? `<p>You can also sign in as ${esc(mail)}.</p>` : info.recovery ? `<p>Set up on another device, as ${esc(info.recovery)}.</p>` : `<p>A second way back in, in case you lose the code.</p><form id="d-form" style="display:grid;gap:12px"><label>Email<input id="d-email" type="email" autocomplete="username"></label><label>New password<input id="d-pw" type="password" autocomplete="new-password"></label><button class="go">Add email login</button></form>`}</section></div>`;
 }
@@ -176,7 +207,7 @@ dlg.addEventListener('submit', async e => {
   navigator.storage?.persist?.().catch(() => {});
   await auth.authStateReady();
   const id = auth.currentUser && store.get('book');
-  if (id) return enter(id);
+  if (id) return enter(id, store.get('crew'));
   msg = store.get('why'); store.set('why', '');
   if (linked.length === 16) { view = 'pair'; typed = show(linked); }
   draw();
