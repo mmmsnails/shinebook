@@ -1,0 +1,39 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    function me() { return request.auth.uid; }
+    function memberPath(b) { return /databases/$(db)/documents/books/$(b)/members/$(me()); }
+    function member(b) { return request.auth != null && exists(memberPath(b)); }
+    // True once the current batch has been applied, for writes that create a book and its first member together.
+    function memberAfter(b) { return request.auth != null && existsAfter(memberPath(b)); }
+
+    // Which book a login belongs to.
+    match /users/{uid} { allow read, write: if request.auth != null && me() == uid; }
+
+    // Pairing codes: looked up one at a time by exact code. Never listed.
+    match /codes/{code} {
+      allow get: if request.auth != null;
+      allow create: if code.matches('^[A-HJ-NP-Z2-9]{16}$') && request.resource.data.keys().hasOnly(['book']) && memberAfter(request.resource.data.book);
+      allow delete: if member(resource.data.book);
+    }
+
+    match /books/{b} {
+      allow get: if member(b);
+      allow create: if request.auth != null && request.resource.data.owner == me() && memberAfter(b);
+      allow update: if member(b) && request.resource.data.owner == resource.data.owner;
+
+      match /members/{uid} {
+        allow read: if member(b);
+        // Join only while founding the book, or with a code that currently opens this book.
+        allow create: if request.auth != null && me() == uid && (
+          (!exists(/databases/$(db)/documents/books/$(b)) && getAfter(/databases/$(db)/documents/books/$(b)).data.owner == me())
+          || get(/databases/$(db)/documents/codes/$(request.resource.data.code)).data.book == b);
+        allow update: if member(b) && me() == uid;
+        allow delete: if member(b);
+      }
+      match /{col}/{id} {
+        allow read, write: if col in ['jobs', 'visits', 'bids', 'invoices', 'inspections', 'settings'] && member(b);
+      }
+    }
+  }
+}

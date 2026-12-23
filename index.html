@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Shinebook</title>
+<meta name="claude:search" content="An app for running a cleaning business from a phone or tablet. Schedule recurring cleaning visits, keep job and customer details, time and tick off work, price bids by square footage, inspect sites and send PDF invoices. Imports job lists from PDFs, spreadsheets, pasted text or screenshots. Bright white and cobalt blue with sponge yellow. Also: janitorial software, maid service scheduler, field service CRM.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-title" content="Shinebook">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="app.css">
+</head><body>
+<nav id="nav" aria-label="Sections"></nav>
+<main id="main"><p class="load">Opening your book…</p></main>
+<dialog id="sheet" aria-labelledby="sheet-t"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="f-table" hidden multiple accept=".pdf,application/pdf,.csv,.tsv,.txt,.xlsx,text/csv,text/plain">
+<input type="file" id="f-shots" hidden multiple accept="image/jpeg,image/png,image/webp">
+<input type="file" id="f-restore" hidden accept=".json,application/json">
+<script src="logic.js"></script>
+<script src="app.js"></script>
+</body></html>

@@ -1,0 +1,1 @@
+{"name":"shinebook","private":true,"version":"2.0.0","scripts":{"build":"node build.mjs","test":"node logic.test.js"},"devDependencies":{"esbuild":"^0.28.2","exceljs":"^4.4.0","firebase":"^11.10.0","jspdf":"^4.2.1","jsqr":"^1.4.0","pdfjs-dist":"^4.10.38","qrcode-generator":"^1.4.4"}}

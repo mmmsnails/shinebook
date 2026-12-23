@@ -1,0 +1,254 @@
+// Pure logic: dates, recurrence, bid pricing, import parsing. No DOM, so it can be tested in Node.
+const L = (() => {
+  const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const FREQ = { once: 'One time', weekly: 'Weekly', biweekly: 'Every 2 weeks', every4: 'Every 4 weeks', monthly: 'Monthly' };
+  const pad = n => String(n).padStart(2, '0');
+  const iso = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  const date = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d, 12); };
+  const today = () => iso(new Date());
+  const add = (s, n) => { const d = date(s); d.setDate(d.getDate() + n); return iso(d); };
+  const dow = s => date(s).getDay();
+  const weekStart = s => add(s, -dow(s));
+  const monthEnd = ym => { const [y, m] = ym.split('-').map(Number); return new Date(y, m, 0, 12).getDate(); };
+  const gap = (a, b) => Math.round((date(b) - date(a)) / 864e5);
+  const isISO = s => /^\d{4}-\d\d-\d\d$/.test(s || '') && iso(date(s)) === s;
+  const num = v => { const n = parseFloat(String(v ?? '').replace(/[^0-9.\-]/g, '')); return isFinite(n) ? n : 0; };
+  const cents = n => Math.round((n + Number.EPSILON) * 100) / 100;
+
+  // Does the job's repeat rule land on this date?
+  function occurs(j, s) {
+    if (j.status !== 'active' || !isISO(j.start) || s < j.start || (j.end && s > j.end)) return false;
+    if (j.freq === 'once') return s === j.start;
+    if (j.freq === 'monthly') return +s.slice(8) === Math.min(+j.start.slice(8), monthEnd(s.slice(0, 7)));
+    const days = j.days?.length ? j.days : [dow(j.start)];
+    if (!days.includes(dow(s))) return false;
+    const n = { weekly: 1, biweekly: 2, every4: 4 }[j.freq] || 1;
+    return Math.round(gap(weekStart(j.start), weekStart(s)) / 7) % n === 0;
+  }
+  // Everything on one day: rule visits, plus visits moved here, minus those moved away.
+  // Finished work always stays, even if the job was later paused or its days changed.
+  function visitsOn(jobs, visits, s) {
+    const out = [];
+    for (const j of jobs) {
+      const own = visits[j.id + '_' + s];
+      if (own ? !own.movedTo && (own.status || occurs(j, s) || own.start) : occurs(j, s))
+        out.push({ id: j.id + '_' + s, job: j, date: s, rec: own || {} });
+    }
+    for (const [id, v] of Object.entries(visits)) if (v.movedTo === s) {
+      const job = jobs.find(j => j.id === v.jobId);
+      if (job) out.push({ id, job, date: s, rec: v, moved: v.date });
+    }
+    return out.sort((a, b) => (a.job.time || '99').localeCompare(b.job.time || '99') || a.job.name.localeCompare(b.job.name));
+  }
+  function visitsPerMonth(freq, days) {
+    const n = Math.max(1, days?.length || 1);
+    return { once: 1, weekly: n * 52 / 12, biweekly: n * 26 / 12, every4: n * 13 / 12, monthly: 1 }[freq] || 1;
+  }
+
+  // Square feet one person cleans per hour. Starting points only; every rate can be edited.
+  const RATES = { 'Open office': 4000, 'Private offices': 2800, 'Restrooms': 600, 'Kitchen or break room': 1500, 'Lobby': 3500, 'Hallways': 6000, 'Stairs': 1800, 'Classrooms': 4000, 'Exam rooms': 1800, 'Retail floor': 5000, 'Warehouse': 10000, 'Bedrooms': 900, 'Living areas': 1000, 'Bathrooms at home': 250, 'Other': 2500 };
+  function price(b) {
+    const hours = b.areas.reduce((t, a) => t + (num(a.rate) > 0 ? num(a.sqft) / num(a.rate) : 0), 0) + num(b.extraHours);
+    const labor = hours * num(b.wage) * (1 + num(b.payroll) / 100);
+    const supplies = labor * num(b.supplies) / 100, overhead = labor * num(b.overhead) / 100;
+    const cost = labor + supplies + overhead, m = Math.min(90, Math.max(0, num(b.margin)));
+    const visit = cents(Math.max(cost / (1 - m / 100), hours ? num(b.minimum) : 0));
+    const per = visitsPerMonth(b.freq, b.days);
+    return { hours, labor, supplies, overhead, cost, visit, profit: visit - cost, per, month: cents(visit * per), sqft: b.areas.reduce((t, a) => t + num(a.sqft), 0) };
+  }
+
+  // ---------- import ----------
+  function parseTable(text) {
+    text = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+    const first = text.split('\n').slice(0, 12).join('\n'); // several lines, since a title line may come first
+    const sep = ['\t', ',', ';', '|'].map(c => [c, first.split(c).length]).sort((a, b) => b[1] - a[1])[0][0];
+    const rows = []; let row = [], cell = '', q = false;
+    for (let i = 0; i < text.length; i++) {
+      const c = text[i];
+      if (q) { if (c === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }
+      else if (c === '"' && !cell.trim()) { q = true; cell = ''; }
+      else if (c === sep) { row.push(cell.trim()); cell = ''; }
+      else if (c === '\n') { row.push(cell.trim()); rows.push(row); row = []; cell = ''; }
+      else cell += c;
+    }
+    row.push(cell.trim()); rows.push(row);
+    return rows.filter(r => r.some(x => x));
+  }
+  const FIELDS = {
+    name: ['Job or customer name', /^(job|site|account|building|location|facility|customer|client|company|business)?[\s_]*(name|title)?$/i],
+    contact: ['Contact person', /contact|attn|person/i],
+    phone: ['Phone', /phone|mobile|cell|tel/i],
+    email: ['Email', /e-?mail/i],
+    address: ['Address', /address|street/i],
+    city: ['City', /city|town/i], state: ['State', /^(state|province|region)$/i], zip: ['Zip', /zip|postal/i],
+    price: ['Price', /price|amount|rate|charge|fee|total|bid/i],
+    billing: ['Billing', /billing|bill(ed)? (by|per)|price (type|per)/i],
+    freq: ['How often', /freq|recurr|repeat|how often|schedule|interval/i],
+    days: ['Days', /days?( of|$)|weekday/i],
+    start: ['Start or next date', /start.*date|date.*start|next|begin|^date$|service date/i],
+    time: ['Time', /time/i],
+    hours: ['Hours per visit', /hours|hrs|duration/i],
+    sqft: ['Square feet', /sq|footage/i],
+    crew: ['Crew', /crew|cleaner|employee|assigned|team|staff/i],
+    tasks: ['Task list', /task|scope|checklist|specification/i],
+    status: ['Status', /status|active/i],
+    notes: ['Notes', /note|comment|instruction|description|detail/i],
+  };
+  const ORDER = ['email', 'phone', 'contact', 'sqft', 'billing', 'days', 'freq', 'start', 'city', 'state', 'zip', 'address', 'hours', 'time', 'price', 'crew', 'tasks', 'status', 'notes', 'name'];
+  function guessMap(head) {
+    const map = head.map(() => ''), used = new Set();
+    // An exact job or site name wins over the customer's name; the customer's name is the fallback.
+    const rank = h => /^(job|site|building|location|facility|account)[\s_]*(name|title)?$/i.test(h) ? 3 : /^(name|title)$/i.test(h) ? 2 : FIELDS.name[1].test(h) && h ? 1 : 0;
+    const best = head.map((h, i) => [rank(h.trim()), i]).sort((a, b) => b[0] - a[0] || a[1] - b[1])[0];
+    if (best?.[0]) { map[best[1]] = 'name'; used.add('name'); }
+    for (const f of ORDER) if (!used.has(f)) {
+      const i = head.findIndex((h, k) => !map[k] && h.trim() && FIELDS[f][1].test(h.trim()));
+      if (i >= 0) { map[i] = f; used.add(f); }
+    }
+    return map;
+  }
+  function parseDate(v) {
+    v = String(v ?? '').trim();
+    let m;
+    const make = (y, mo, d) => { y = +y; if (y < 100) y += 2000; const s = `${y}-${pad(+mo)}-${pad(+d)}`; return isISO(s) ? s : ''; };
+    if (m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/)) return make(m[1], m[2], m[3]);
+    if (m = v.match(/(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/)) return +m[1] > 12 ? make(m[3], m[2], m[1]) : make(m[3], m[1], m[2]);
+    if (/[a-z]{3}/i.test(v) && /\d{4}/.test(v)) { const d = new Date(v); if (!isNaN(d)) return iso(d); }
+    return '';
+  }
+  function parseTime(v) {
+    const m = String(v ?? '').match(/(\d{1,2})(?::(\d\d))?(?::\d\d)?\s*([ap])?\.?m?/i);
+    if (!m || (!m[2] && !m[3])) return '';
+    let h = +m[1]; if (m[3]) h = h % 12 + (/p/i.test(m[3]) ? 12 : 0);
+    return h < 24 ? `${pad(h)}:${m[2] || '00'}` : '';
+  }
+  function parseDays(v) {
+    if (Array.isArray(v)) v = v.join(' ');
+    v = String(v ?? '').toLowerCase();
+    if (/week ?days|mon\w*\s*(-|–|to|through|thru)\s*fri/.test(v)) return [1, 2, 3, 4, 5];
+    if (/\bdaily|every ?day|7 (days|x)/.test(v)) return [0, 1, 2, 3, 4, 5, 6];
+    let out = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].map((d, i) => new RegExp('\\b' + d + '(?!th)').test(v) ? i : -1).filter(i => i >= 0);
+    if (!out.length && /^(m|tu?|w|th|r|f|sa|su|[\s,\/&])+$/.test(v.trim()) && v.trim())
+      out = [...v.matchAll(/th|tu|sa|su|m|t|w|r|f/g)].map(x => ({ su: 0, m: 1, tu: 2, t: 2, w: 3, th: 4, r: 4, f: 5, sa: 6 })[x[0]]);
+    return [...new Set(out)].sort();
+  }
+  function parseFreq(v) {
+    v = String(v ?? '').toLowerCase().replace(/_/g, ' ');
+    if (!v.trim()) return { freq: '' };
+    if (/every ?(4|four)|4 weeks/.test(v)) return { freq: 'every4' };
+    if (/bi-? ?weekly|every ?(2|two|other)|fortnight|2 weeks/.test(v)) return { freq: 'biweekly' };
+    if (/once|one[- ]?time|single|never/.test(v) && !/(a|per|\/) ?(week|month)/.test(v)) return { freq: 'once' };
+    if (/bi-? ?monthly|quarter|annual|year|twice a month|semi/.test(v)) return { freq: 'monthly', unsure: `“${v.trim()}” was set to monthly` };
+    if (/month/.test(v)) return { freq: 'monthly' };
+    const days = parseDays(v);
+    if (days.length) return { freq: 'weekly', days };
+    const n = +(v.match(/(\d)\s*(x|times|days|\/|per)/)?.[1] || (/twice/.test(v) ? 2 : /three/.test(v) ? 3 : 0));
+    if (n > 1) return { freq: 'weekly', days: [[1, 4], [1, 3, 5], [1, 2, 4, 5], [1, 2, 3, 4, 5], [1, 2, 3, 4, 5, 6], [0, 1, 2, 3, 4, 5, 6]][Math.min(n, 7) - 2], unsure: `check which ${n} days` };
+    if (/week/.test(v)) return { freq: 'weekly' };
+    return { freq: '', unsure: `“${v.trim()}” wasn’t understood` };
+  }
+  // One raw row (from any source) into a job, listing what to double-check.
+  function toJob(r, now = today()) {
+    const t = k => String(Array.isArray(r[k]) ? r[k].join('\n') : r[k] ?? '').trim();
+    const f = parseFreq(t('freq')), check = [];
+    let days = parseDays(r.days); if (!days.length) days = f.days || [];
+    let start = parseDate(t('start')), freq = f.freq;
+    if (f.unsure && !parseDays(r.days).length) check.push(f.unsure);
+    if (!freq) { freq = days.length ? 'weekly' : 'once'; if (!days.length) check.push('how often?'); }
+    if (!start) { start = now; if (freq === 'once' || freq === 'monthly' || !days.length) check.push('start date set to today'); }
+    if (!days.length || freq === 'once' || freq === 'monthly') days = freq === 'weekly' || freq === 'biweekly' || freq === 'every4' ? [dow(start)] : [];
+    const p = num(t('price')); if (!p) check.push('no price');
+    const st = t('status').toLowerCase();
+    return {
+      name: t('name') || t('contact'), contact: t('contact'), phone: t('phone'), email: t('email'),
+      address: [t('address'), t('city'), [t('state'), t('zip')].filter(Boolean).join(' ')].filter(Boolean).join(', '),
+      price: Math.max(0, p), billing: /month/i.test(t('billing') || t('price')) ? 'month' : 'visit', freq, days, start, end: '',
+      time: parseTime(t('time')), hours: num(t('hours')), sqft: num(t('sqft')), crew: t('crew'),
+      tasks: t('tasks').split(/\n|;|•/).map(x => x.trim()).filter(Boolean), notes: t('notes'),
+      status: /inactive|pause|hold|cancel|closed|^no$|false/.test(st) ? 'paused' : 'active', check,
+    };
+  }
+  // ---------- PDFs: positioned text ({s,x,y,w,h}, y growing downward) into a table or labelled records ----------
+  const med = a => a.length ? [...a].sort((x, y) => x - y)[a.length >> 1] : 10;
+  function pdfLines(items, stops = []) {
+    const it = items.filter(i => i.s.trim()).sort((a, b) => a.y - b.y || a.x - b.x), lines = [];
+    for (const i of it) { const l = lines.at(-1); if (l && Math.abs(i.y - l.y) < Math.max(2, Math.min(i.h, l.h) * .45)) { l.items.push(i); l.h = Math.max(l.h, i.h); } else lines.push({ y: i.y, h: i.h, items: [i] }); }
+    for (const l of lines) {
+      l.cells = [];
+      for (const i of l.items.sort((a, b) => a.x - b.x)) {
+        const c = l.cells.at(-1), g = c ? i.x - c.r : 0;
+        if (!c || g > i.h * .9 || (g > i.h * .1 && stops.some(x => Math.abs(x - i.x) < 1.5))) l.cells.push({ s: i.s.trim(), x: i.x, r: i.x + i.w, h: i.h });
+        else { c.s += (g > i.h * .12 || /^\s/.test(i.s) ? ' ' : '') + i.s.trim(); c.r = Math.max(c.r, i.x + i.w); }
+      }
+      l.text = l.cells.map(c => c.s).join(' ');
+    }
+    return lines;
+  }
+  const JUNK = /^(page\s*\d+|\d+\s*(of|\/)\s*\d+$|printed|generated|(grand |sub)?total\b)/i;
+  function pdfTable(pages) {
+    let head = null, cols, fields; const rows = [];
+    for (const items of pages) {
+      let lines = pdfLines(items), at = lines.findIndex(l => { const m = guessMap(l.cells.map(c => c.s.replace(/:$/, ''))); return l.cells.length >= 3 && !l.cells.some(c => /:\s*\S/.test(c.s) || /\d{3}/.test(c.s)) && m.filter(Boolean).length >= Math.max(2, l.cells.length / 2) && (m.includes('name') || m.includes('contact')); });
+      if (at >= 0) { const text = lines[at].cells.map(c => c.s); if (!head) { head = text; fields = guessMap(head); } if (text.length === head.length) cols = lines[at].cells; }
+      if (!head) continue;
+      const from = at >= 0 ? lines[at].y : -1; let last = null, lastY = 0;
+      for (const l of pdfLines(items, cols.map(c => c.x))) {
+        if (l.y <= from || JUNK.test(l.text)) continue;
+        const row = head.map(() => '');
+        for (const c of l.cells) {
+          const near = cols.map((k, i) => [Math.min(Math.abs(c.x - k.x), Math.abs(c.r - k.r), Math.abs((c.x + c.r) / 2 - (k.x + k.r) / 2)), i]).sort((a, b) => a[0] - b[0])[0][1];
+          row[near] = (row[near] + ' ' + c.s).trim();
+        }
+        const close = last && l.y - lastY < l.h * 1.75, nm = row[fields.indexOf(fields.includes('name') ? 'name' : 'contact')];
+        const fixed = fields.some((f, i) => ['price', 'phone', 'start', 'email'].includes(f) && row[i]);
+        if (close && (!nm || !fixed)) row.forEach((v, i) => { if (v) last[i] = (last[i] + ' ' + v).trim(); });
+        else { rows.push(row); last = row; }
+        lastY = l.y;
+      }
+    }
+    return head && rows.length ? { head, rows } : null;
+  }
+  const known = s => { s = s.trim(); return s.length < 34 && /[a-z]/i.test(s) ? guessMap([s])[0] : ''; };
+  function pdfRecords(pages) {
+    const recs = [], body = med(pages.flat().filter(i => i.s.trim()).map(i => i.h)); let cur = null, first = '', title = '', last = null;
+    const put = (label, v) => {
+      const k = label.toLowerCase();
+      if (!cur || (k in cur.v && (k === first || known(label) === 'name'))) { cur = { title, v: {}, label: {} }; title = ''; recs.push(cur); }
+      if (!first) first = k;
+      cur.v[k] = cur.v[k] ? cur.v[k] + ' ' + v : v; cur.label[k] = label;
+    };
+    for (const items of pages) {
+      last = null;
+      for (const l of pdfLines(items)) {
+        if (JUNK.test(l.text) && !/:/.test(l.text)) continue;
+        const big = l.h > body * 1.15 && l.cells.length === 1 && !/:/.test(l.text);
+        if (big) { title = l.text; last = null; continue; }
+        let hit = false;
+        for (let i = 0; i < l.cells.length; i++) {
+          const c = l.cells[i], m = c.s.match(/^([A-Za-z][A-Za-z #./&'()\-]{1,32}?)\s*:\s*(.*)$/), nx = l.cells[i + 1];
+          if (m) { let v = m[2], x = c.x; if (!v && nx && !/^[A-Za-z][^:]{1,32}:/.test(nx.s)) { v = nx.s; x = nx.x; i++; } put(m[1].trim(), v); last = { k: m[1].trim().toLowerCase(), x, lx: c.x, y: l.y }; hit = true; }
+          else if (!hit && i === 0 && nx && known(c.s) && !known(nx.s) && l.cells.length === 2) { put(c.s, nx.s); last = { k: c.s.toLowerCase(), x: nx.x, lx: c.x, y: l.y }; hit = true; i++; }
+          else if (cur && last && l.y - last.y < l.h * 1.9 && l.y > last.y && (Math.abs(c.x - last.x) < 4 || !cur.v[last.k])) { cur.v[last.k] = (cur.v[last.k] + (/task|scope|checklist/.test(last.k) ? '\n' : ' ') + c.s).trim(); last.y = l.y; }
+        }
+      }
+    }
+    const out = recs.map(r => {
+      const ks = Object.keys(r.v), map = guessMap(ks.map(k => r.label[k])), o = {}, extra = [];
+      ks.forEach((k, i) => { if (!r.v[k]) return; if (map[i]) o[map[i]] = o[map[i]] ? o[map[i]] + ' ' + r.v[k] : r.v[k]; else extra.push(`${r.label[k]}: ${r.v[k]}`); });
+      if (!o.name && r.title) o.name = r.title;
+      if (extra.length) o.notes = [o.notes, ...extra].filter(Boolean).join('\n');
+      return o;
+    }).filter(o => (o.name || o.contact) && Object.keys(o).length >= 2);
+    return out.length ? out : null;
+  }
+  function pdfJobs(pages) {
+    const t = pdfTable(pages); if (t) return { table: t };
+    const records = pdfRecords(pages); if (records) return { records };
+    return { text: pages.map(p => pdfLines(p).map(l => l.cells.map(c => c.s).join('\t')).join('\n')).join('\n\n').trim() };
+  }
+
+  const key = j => (j.name + '|' + (j.address || '')).toLowerCase().replace(/[^a-z0-9|]/g, '');
+  const csv = rows => rows.map(r => r.map(c => { c = String(c ?? ''); if (/^[=+\-@\t]/.test(c) && isNaN(c)) c = "'" + c; return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(',')).join('\r\n');
+  return { DAYS, FREQ, RATES, FIELDS, iso, date, today, add, dow, weekStart, monthEnd, isISO, num, cents, occurs, visitsOn, visitsPerMonth, price, parseTable, guessMap, pdfJobs, parseDate, parseTime, parseDays, parseFreq, toJob, key, csv };
+})();
+if (typeof module !== 'undefined') module.exports = L;

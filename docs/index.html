@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Shinebook</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-title" content="Shinebook">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700;800&display=swap">
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="web.css">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-180.png">
+<meta name="theme-color" content="#1b3fd6">
+<meta name="referrer" content="no-referrer">
+</head><body>
+<nav id="nav" aria-label="Sections"></nav>
+<main id="main"><p class="load">Opening your book…</p></main>
+<dialog id="sheet" aria-labelledby="sheet-t"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="f-table" hidden multiple accept=".pdf,application/pdf,.csv,.tsv,.txt,.xlsx,text/csv,text/plain">
+<input type="file" id="f-shots" hidden multiple accept="image/jpeg,image/png,image/webp">
+<input type="file" id="f-restore" hidden accept=".json,application/json">
+<script src="logic.js"></script>
+<script src="firebase-config.js"></script>
+<script src="vendor/firebase.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="vendor/jsqr.js"></script>
+<script src="connect.js"></script>
+<script src="app.js"></script>
+</body></html>
